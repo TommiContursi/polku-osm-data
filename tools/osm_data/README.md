@@ -53,8 +53,8 @@ places. Every tag is retained. Geometry is neither clipped nor simplified;
 segments crossing a tile are included even when neither endpoint lies in it.
 
 `lit.pmtiles` uses the same complete way format at z13, without relations. It
-includes every highway with an original `lit` tag, including motorways excluded
-from selection. The app keeps the existing lit/unlit classifications; other
+includes every highway with an original `lit` tag, including those the ways
+leave out. The app keeps the existing lit/unlit classifications; other
 values remain unknown. Fixtures without any lighting omit the optional dataset;
 a full country release requires it. Measurements include lighting counts, tile
 sizes and sample tiles. No hosting change is needed to serve the second archive.
