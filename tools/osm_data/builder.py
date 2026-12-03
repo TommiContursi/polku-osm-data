@@ -34,7 +34,7 @@ GEOFABRIK = 'https://download.geofabrik.de/'
 # and only that one file, so the countries are clipped from it here when Geofabrik doesn't answer (#1).
 MIRROR = 'https://ftp5.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/'
 STAMPED = r'(latest|[0-9]{6})\.osm\.pbf'
-KINDS = re.compile(r'^(trunk|primary|secondary|tertiary|unclassified|residential|'
+KINDS = re.compile(r'^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|'
                    r'living_street|service|pedestrian|track|path|footway|cycleway|'
                    r'bridleway|steps)(_link)?$')
 ROUTES = {'hiking', 'foot', 'bicycle', 'mtb', 'running', 'ski', 'fitness_trail'}

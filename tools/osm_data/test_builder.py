@@ -54,7 +54,7 @@ class BuilderTests(unittest.TestCase):
             locations={'Known road':(0.025,-0.01),'Missing road':(10,10)}
             result=builder.validate_archive(out/'ways.pmtiles',m['datasets']['ways']['tiles'],samples=locations)
             self.assertEqual(set(result),set(locations))
-            self.assertEqual(result['Known road']['ways'],1)
+            self.assertEqual(result['Known road']['ways'],2)
             self.assertEqual(result['Missing road']['ways'],0)
             self.assertEqual(locations,{'Known road':(0.025,-0.01),'Missing road':(10,10)})
 
@@ -89,7 +89,8 @@ class BuilderTests(unittest.TestCase):
             reader = Reader(MemorySource((out / 'ways.pmtiles').read_bytes()))
             tile = json.loads(gzip.decompress(reader.get(14, 8192, 8192)))
             self.assertEqual(tile['schema'], 1)
-            way, route, restriction = tile['elements']
+            way, motorway, route, restriction = tile['elements']
+            self.assertEqual(motorway['tags'], {'highway': 'motorway'})  # (for speed limits, Polku#1750)
             self.assertEqual(way, {
                 'type': 'way', 'id': 10, 'nodes': [1, 2],
                 'geometry': [{'lon': -0.01, 'lat': -0.01},
@@ -106,9 +107,9 @@ class BuilderTests(unittest.TestCase):
                 {'type': 'way', 'ref': 10, 'role': 'from', 'index': 0},
             ])
             end = json.loads(gzip.decompress(reader.get(14, 8194, 8192)))
-            self.assertEqual([e['id'] for e in end['elements']], [10, 11, 100, 101])
+            self.assertEqual([e['id'] for e in end['elements']], [10, 11, 12, 100, 101])
             self.assertEqual(end['elements'][1]['nodes'][0], way['nodes'][1])
-            self.assertEqual(end['elements'][2]['members'][1],
+            self.assertEqual(end['elements'][3]['members'][1],
                              {'type': 'way', 'ref': 11, 'role': 'backward', 'index': 1})
             self.assertEqual(len(list(all_tiles(MemorySource(
                 (out / 'ways.pmtiles').read_bytes())))), 4)
@@ -133,11 +134,12 @@ class BuilderTests(unittest.TestCase):
                 builder.build_dataset(source, one, self.source_info(source))
             self.assertEqual((one / 'ways.pmtiles').read_bytes(), before)
 
-    def test_lighting_keeps_motorways_and_original_values_and_changes_release_identity(self):
+    def test_lighting_keeps_highways_outside_ways_and_original_values_and_changes_release_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'source.osm'
+            # (a raceway: a highway the ways leave out, so a lighting-only change leaves ways.pmtiles as it was)
             original = OSM.replace('<tag k="highway" v="motorway"/>',
-                                   '<tag k="highway" v="motorway"/><tag k="lit" v="automatic"/>')
+                                   '<tag k="highway" v="raceway"/><tag k="lit" v="automatic"/>')
             source.write_text(original)
             info = self.source_info(source)
             one, two, changed = [Path(tmp) / p for p in ('one', 'two', 'changed')]
@@ -152,7 +154,7 @@ class BuilderTests(unittest.TestCase):
             way = tiles[0]['elements'][0]
             self.assertEqual(way['id'], 12)
             self.assertEqual(way['nodes'], [1, 3])
-            self.assertEqual(way['tags'], {'highway': 'motorway', 'lit': 'automatic'})
+            self.assertEqual(way['tags'], {'highway': 'raceway', 'lit': 'automatic'})
             self.assertEqual(a['datasets']['lit']['zoom'], 13)
             self.assertEqual(json.loads((one / 'measurements.json').read_bytes())['ways'], 2)
             source.write_text(original.replace('v="automatic"', 'v="no"'))
