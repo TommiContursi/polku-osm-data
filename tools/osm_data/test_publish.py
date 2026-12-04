@@ -237,7 +237,7 @@ class Host:
         name = ROOT + path.removeprefix('/polku-osm')
         if name not in self.files:
             raise HTTPError(req.full_url, 404, 'missing', {}, None)
-        if req.get_header('Origin') != 'https://polku.si':
+        if req.get_header('Origin') != 'https://polkumap.com':
             raise AssertionError('public probe must test app Origin')
         data = self.files[name]
         if self.changed_manifest_after_pointer and self.pointer_writes == 1 and path.endswith('/manifest.json'):
