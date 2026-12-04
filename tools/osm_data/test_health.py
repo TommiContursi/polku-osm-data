@@ -42,7 +42,7 @@ class HealthTests(unittest.TestCase):
             products={'network':[{'url':'https://data.example/polku-osm/'+d['url']} for d in live['datasets'].values()]}
             row=dict(products,lighting={'network':[]},details={})
             json.dump({'cases':{'desktop':[row]*16,'phone_emulated':[row]*16}},kwargs['stdout'])
-            self.assertEqual(kwargs['timeout'],180)
+            self.assertEqual(kwargs['timeout'],480)
         with patch.object(health.p,'check',return_value=live),patch.object(health.subprocess,'run',side_effect=browser):
             result=health.verify(self.root/'out')
         self.assertEqual(result['release'],'new');self.assertEqual(result['browser_cases'],32)

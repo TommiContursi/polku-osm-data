@@ -27,7 +27,7 @@ def verify(output,release_dir=None):
     env=dict(os.environ,POLKU_URL='https://polku.si/')
     with (output/'browser.json').open('w') as stdout,(output/'browser.log').open('w') as stderr:
         subprocess.run([sys.executable,'tools/osm_data/measure_browser.py','--country','all'],
-                       env=env,stdout=stdout,stderr=stderr,check=True,timeout=180)
+                       env=env,stdout=stdout,stderr=stderr,check=True,timeout=480)  # (a run took 168 s, the next over 180)
     result=json.loads((output/'browser.json').read_text())
     urls=set()
     for cases in result['cases'].values():
