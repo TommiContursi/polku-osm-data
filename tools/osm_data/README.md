@@ -96,6 +96,27 @@ The trails product keeps every `highway=cycleway` (`TRAIL_HIGHWAYS` in the build
 
 The z14 inspection product adds all highways and the existing amenity/tourism/leisure/natural/barrier/ford/man_made/historic object classes. It preserves type/ID and complete way nodes/geometry; relation members stay descriptive original references. Missing generic relation members are recorded with `incomplete:true`, and dataset `nearby_complete:false` prevents falsely complete proximity queries. Missing overnight relation members still fail the build.
 
+## NLS surface estimates
+
+Finland only, and only when the build is given `--nls-surface` (Polku #1799). `nls_surface.py` (docs/OPERATIONS.md)
+matches MTK's road lines in the NLS background map's z14 tiles to OSM's `track` and `secondary` to `service` ways that
+have none of `surface`, `smoothness`, `tracktype` or `mtb:scale`, and writes the sidecar `nls-surface.tsv.gz`:
+
+```
+# polku nls-surface 1
+# © Maanmittauslaitos, Maastotietokanta 11/2026, National Land Survey of Finland, CC BY 4.0; polku-mml <release>
+way	nodes	surface
+123456	<first 16 hex digits of the SHA-256 of the way's node ids, comma-separated>	unpaved
+```
+
+The builder keeps a row only while its way is still silent and its node hash still matches, so an edited way goes
+back to unknown. Each such way becomes `{"type":"nls","id":<way id>,"surface":"paved"|"unpaved"}` in the `nls`
+product at z12, in the tiles the way touches. The OSM way stays as OSM has it: a border way's copies in two countries
+must be identical. The dataset record and the archive's metadata carry the sidecar's credit and CC BY 4.0, and
+`LICENSE.txt` names them. `measurements.json` gives the sidecar's rows and the stale ones (nodes changed). A missing
+or unreadable sidecar leaves the product out with a warning, and the build goes on. The value is an estimate:
+clients show it as one, never as an OSM surface.
+
 ## Four-country candidate
 
 `--country finland|sweden|norway|estonia --coverage country.poly --snapshot YYMMDD`

@@ -346,6 +346,25 @@ jobs:
         with:
           name: osm-${{ matrix.country }}-source
           path: osm-build
+      - name: Finland's NLS surface sidecar, the newest from main
+        id: nls
+        if: matrix.country == 'finland'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # nls-surface.yml keeps it 90 days; without one the build goes on, and the release has no nls product
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nls-surface&per_page=100" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")] | sort_by(.created_at) | last | .workflow_run.id // empty') \
+            || echo "::warning::GitHub's API didn't list the NLS surface sidecars"
+          if [ -n "$run" ]; then echo "run=$run" >> "$GITHUB_OUTPUT"; else echo '::warning::No NLS surface sidecar: run nls-surface.yml'; fi
+      - if: steps.nls.outputs.run
+        continue-on-error: true
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: nls-surface
+          path: nls
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.nls.outputs.run }}
       - name: Transform, validate and measure
         env:
           COUNTRY: ${{ matrix.country }}
@@ -357,6 +376,9 @@ jobs:
           set --
           if [ "$SOURCE" = mirror ]; then
             set -- --source-url "$(cat osm-build/source-url.txt)" --clipped-with "$(cat osm-build/clipped-with.txt)"
+          fi
+          if [ "$COUNTRY" = finland ]; then
+            set -- "$@" --nls-surface nls/nls-surface.tsv.gz
           fi
           /usr/bin/time -v python tools/osm_data/builder.py osm-build/source.osm.pbf osm-build/release --md5 osm-build/source.md5 --country "$COUNTRY" --coverage "data/$COUNTRY.poly" --snapshot "$SNAPSHOT" "$@"
           df -h .
