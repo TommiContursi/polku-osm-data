@@ -1,0 +1,75 @@
+name: Polku NLS surface
+run-name: NLS surface / match
+
+# Matches NLS's road surfaces (polku-mml's live z14 tiles) to Finland's silent OSM roads and tracks, by hand after the
+# NLS copy updates (Polku #1799), and keeps the sidecar for 90 days: the weekly OSM build takes the newest one from main.
+# Reads only: nothing is written to the host.
+on:
+  workflow_dispatch:
+    inputs:
+      osm:
+        description: An OSM data build's run ID, to take its Finland extract; empty for the newest
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nls-surface
+  cancel-in-progress: false
+
+jobs:
+  match:
+    runs-on: ubuntu-24.04
+    # Reading 4.7 GB of cells a cell at a time and matching all of Finland: a few hours
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned data dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/requirements.txt
+      - name: The Finland extract of the run named, or of the newest OSM build
+        id: osm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.osm }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]*$ ]] || { echo 'osm must be a run ID'; exit 1; }
+          # (the snapshot job keeps each country's extract for 14 days)
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=osm-finland-source&per_page=100" \
+            --jq "[.artifacts[] | select((.expired | not) and (\"$RUN\" == \"\" or (.workflow_run.id | tostring) == \"$RUN\"))] | sort_by(.created_at) | last | .workflow_run.id // empty")
+          [ -n "$run" ] || { echo "No Finland extract kept${RUN:+ by run $RUN}: run an OSM data build first" >&2; exit 1; }
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Finland extract: OSM data build $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: osm-finland-source
+          path: osm-build
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.osm.outputs.run }}
+      - name: Check the extract against its MD5
+        run: test "$(cut -c1-32 osm-build/source.md5)" = "$(md5sum < osm-build/source.osm.pbf | cut -c1-32)"
+      - name: Match
+        timeout-minutes: 330
+        env:
+          OSM_PUBLIC_URL: ${{ vars.OSM_PUBLIC_URL }}
+        run: |
+          # The node index and the match's SQLite take a few GB; a cell of the NLS copy is removed once read
+          python -c 'import shutil; assert shutil.disk_usage(".").free >= 20 * 1024**3, "The match requires 20 GiB free disk"'
+          mkdir -p nls-surface
+          /usr/bin/time -v python tools/osm_data/nls_surface.py osm-build/source.osm.pbf nls-surface/nls-surface.tsv.gz \
+            --work "$RUNNER_TEMP" | tee nls-surface/match.log
+          { echo '### NLS surface'; echo '```json'; tail -1 nls-surface/match.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          df -h .
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: nls-surface
+          path: nls-surface/
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error

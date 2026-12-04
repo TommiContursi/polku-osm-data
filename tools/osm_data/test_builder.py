@@ -183,6 +183,51 @@ class BuilderTests(unittest.TestCase):
                 builder.build_release(source, out, checksum)
             self.assertFalse(out.exists())
 
+    def test_nls_surface_estimates_go_beside_still_silent_unchanged_ways(self):
+        from tools.osm_data import nls_surface
+        osm = OSM.replace('</osm>', '''  <way id="13"><nd ref="1"/><nd ref="3"/><tag k="highway" v="residential"/></way>
+  <way id="14"><nd ref="2"/><nd ref="3"/><tag k="highway" v="track"/><tag k="surface" v="gravel"/></way>
+  <way id="15"><nd ref="1"/><nd ref="2"/><tag k="highway" v="service"/></way>
+  <way id="16"><nd ref="1"/><nd ref="3"/><tag k="highway" v="unclassified"/></way>
+</osm>''')
+        credit = '© Maanmittauslaitos, National Land Survey of Finland, CC BY 4.0; polku-mml fixture'
+        at = {1: (-0.01, -0.01), 2: (0.06, -0.01), 3: (0.065, -0.015)}
+        nodes = lambda *refs: nls_surface.node_hash((r, *at[r]) for r in refs)
+        rows = [(13, nodes(1, 3), 'unpaved'), (14, nodes(2, 3), 'paved'),
+                (15, nodes(2, 1), 'paved'),  # 14 has a surface, 15's nodes have changed
+                (16, nls_surface.node_hash([(1, -0.01, -0.01), (3, 0.065, -0.016)]), 'paved')]  # 16's node 3 has moved
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'source.osm'
+            source.write_text(osm)
+            sidecar = Path(tmp) / 'nls-surface.tsv.gz'
+            sidecar.write_bytes(gzip.compress((f'{nls_surface.FORMAT}\n# {credit}\nway\tnodes\tsurface\n' +
+                                               ''.join(f'{w}\t{h}\t{v}\n' for w, h, v in rows)).encode()))
+            out = Path(tmp) / 'release'
+            m = builder.build_dataset(source, out, self.source_info(source), nls_surface=sidecar)
+            d = m['datasets']['nls']
+            self.assertEqual((d['zoom'], d['features'], d['attribution'], d['license']), (12, 1, credit, builder.NLS_LICENSE))
+            archive = (out / 'nls.pmtiles').read_bytes()
+            self.assertEqual(Reader(MemorySource(archive)).metadata()['attribution'], credit)
+            elements = {json.dumps(e, sort_keys=True) for _, data in all_tiles(MemorySource(archive))
+                        for e in json.loads(gzip.decompress(data))['elements']}
+            self.assertEqual(elements, {json.dumps({'type': 'nls', 'id': 13, 'surface': 'unpaved'}, sort_keys=True)})
+            ways = [e for _, data in all_tiles(MemorySource((out / 'ways.pmtiles').read_bytes()))
+                    for e in json.loads(gzip.decompress(data))['elements'] if e['id'] == 13]
+            self.assertTrue(ways and all(w['tags'] == {'highway': 'residential'} for w in ways), 'the OSM way stays as OSM has it')
+            measured = json.loads((out / 'measurements.json').read_bytes())['products']['nls']
+            self.assertEqual((measured['sidecar_rows'], measured['stale']), (4, 2))
+            self.assertIn(credit, (out / 'LICENSE.txt').read_text())
+            for name, body in [('missing', None), ('broken', b'not a sidecar')]:
+                with self.subTest(sidecar=name):
+                    path = Path(tmp) / name
+                    if body:
+                        path.write_bytes(body)
+                    m = builder.build_dataset(source, Path(tmp) / f'release-{name}', self.source_info(source), nls_surface=path)
+                    self.assertNotIn('nls', m['datasets'])
+                    self.assertFalse((Path(tmp) / f'release-{name}' / 'nls.pmtiles').exists())
+            with self.assertRaisesRegex(ValueError, 'Finland only'):
+                builder.build_dataset(source, Path(tmp) / 'sweden', self.source_info(source), country='sweden', nls_surface=sidecar)
+
     @staticmethod
     def source_info(source):
         return {

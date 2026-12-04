@@ -284,6 +284,7 @@ or check opens a `watch` issue. The manifest is in [tools/osm_data/README.md](..
 Each release carries OSM's attribution and the ODbL link in `LICENSE.txt`, the manifest and
 the archives' metadata. Geofabrik is recorded as the extract provider. The routing manifest carries OSM's
 attribution, BRouter's, Sonny's (CC BY 4.0, https://sonny.4lima.de) and CIAT's citation for SRTM south of 60°N.
+The `nls` product carries NLS's credit and CC BY 4.0 (NLS surface, below).
 
 ## NLS background map
 
@@ -326,6 +327,25 @@ they aren't checked with Polku's key, and a missed sheet would leave a stale til
 A smaller **box** tests the whole job. A pull request that changes the job updates central Helsinki in two parts and
 uploads nothing. The tiles are CC BY 4.0: "© Maanmittauslaitos, Maastotietokanta" and the month fetched, in the
 manifest, the archive's metadata and `LICENSE.txt`.
+
+## NLS surface
+
+`nls-surface.yml`, by hand after the NLS background map's copy updates, runs `nls_surface.py` on Finland's extract
+(the newest OSM build's `osm-finland-source`, or the build named in **osm**, checked against its MD5) and polku-mml's
+live z14 cells, read a cell at a time and removed once read (4.7 GB). It writes the sidecar `nls-surface.tsv.gz` and
+keeps it 90 days as the `nls-surface` artifact; it writes nothing to the host. Expect a few hours. The weekly build
+gives Finland's builder the newest sidecar from `main`; without one it warns and the release has no `nls` product.
+Run it at least every 90 days. Not before Polku's browser check reads `nls`: health requires every archive to be read, so
+the first release with it couldn't be promoted. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#nls-surface-estimates).
+
+By hand, with polku-mml live:
+
+```sh
+OSM_PUBLIC_URL=https://ducksoft.fi/polku-osm python tools/osm_data/nls_surface.py finland.osm.pbf nls-surface.tsv.gz --work /tmp
+```
+
+The values are CC BY 4.0, credited "© Maanmittauslaitos, Maastotietokanta" and the copy's month, in the `nls`
+dataset record, the archive's metadata and `LICENSE.txt`.
 
 ## Digiroad
 

@@ -104,6 +104,9 @@ LICENSE = {
     'url': 'https://opendatacommons.org/licenses/odbl/1-0/',
 }
 PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'barriers': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12}
+# Finland's NLS surface estimates (Polku #1799): only when a sidecar is given, so not one of every country's products
+ZOOMS = {**PRODUCT_ZOOMS, 'nls': 12}
+NLS_LICENSE = {'name': 'Creative Commons Attribution 4.0', 'url': 'https://creativecommons.org/licenses/by/4.0/'}
 BARRIERS = set(('gate lift_gate swing_gate sliding_gate wicket_gate hampshire_gate bump_gate chain rope bar block '
                 'stile kissing_gate turnstile horse_stile full-height_turnstile cycle_barrier motorcycle_barrier '
                 'log fallen_tree windfall debris').split())
@@ -287,9 +290,14 @@ def segment_tiles(a, b):
 
 
 class Stager(osmium.SimpleHandler):
-    def __init__(self, db, places):
+    def __init__(self, db, places, nls=None):
         super().__init__()
         self.db = db
+        self.nls = nls or {}
+        self.nls_applied = self.nls_stale = 0
+        if self.nls:
+            from tools.osm_data import nls_surface  # here, since nls_surface imports this module
+            self.silent, self.node_hash = nls_surface.silent, nls_surface.node_hash
         self.source_nodes = 0
         self.source_ways = 0
         self.source_relations = 0
@@ -321,7 +329,7 @@ class Stager(osmium.SimpleHandler):
         self.db.execute('INSERT INTO features VALUES (?, ?, ?)',
                         (kind, element['id'], json_bytes(element)))
         for name in names:
-            zoom = PRODUCT_ZOOMS[name]
+            zoom = ZOOMS[name]
             factor = 2 ** (ZOOM - zoom)
             self.db.executemany('INSERT INTO tile_features VALUES (?, ?, ?, ?)',
                 [(name, zxy_to_tileid(zoom, x, y), kind, element['id'])
@@ -376,6 +384,14 @@ class Stager(osmium.SimpleHandler):
         tiles = set()
         for a, b in zip(projected, projected[1:]):
             tiles.update(segment_tiles(a, b))
+        row = self.nls.get(way.id)
+        if row and primary and self.silent(way.tags):
+            # an estimate of its own beside the way, never on it: a border way's copies must stay identical (bundle.py)
+            if row[0] == self.node_hash((ref, g['lon'], g['lat']) for ref, g in zip(nodes, geometry)):
+                self.product(['nls'], {'type': 'nls', 'id': way.id, 'surface': row[1]}, tiles)
+                self.nls_applied += 1
+            else:
+                self.nls_stale += 1
         if ('w', way.id) in self.needed or 'places' in names or 'inspection' in names:
             bounds = [min(p['lon'] for p in geometry), min(p['lat'] for p in geometry),
                       max(p['lon'] for p in geometry), max(p['lat'] for p in geometry)]
@@ -486,7 +502,7 @@ class Stager(osmium.SimpleHandler):
                                      for k, r, role in members]}, tiles)
 
 
-def stage_source(source, db, index_path):
+def stage_source(source, db, index_path, nls=None):
     db.executescript('''
         PRAGMA journal_mode=OFF;
         PRAGMA synchronous=OFF;
@@ -509,7 +525,7 @@ def stage_source(source, db, index_path):
     ''')
     places = PlaceRelations()
     places.apply_file(str(source))
-    handler = Stager(db, places)
+    handler = Stager(db, places, nls)
     reeds = osmium.area.AreaManager()
     with osmium.io.Reader(str(source), osmium.osm.RELATION) as reader:
         osmium.apply(reader, osmium.filter.TagFilter(('wetland', 'reedbed')), reeds.first_pass_handler())
@@ -622,7 +638,7 @@ def validate_archive(path, expected_tiles, zoom=ZOOM, samples=SAMPLES):
     return results
 
 
-def archive_product(db, output, name, source_info, bounds):
+def archive_product(db, output, name, source_info, bounds, attribution=ATTRIBUTION, license=LICENSE):
     sizes, raw_sizes = [], []
     features = db.execute('SELECT count(DISTINCT type || "/" || id) FROM tile_features WHERE dataset=?', (name,)).fetchone()[0]
     max_bytes, max_tile = -1, None
@@ -633,7 +649,7 @@ def archive_product(db, output, name, source_info, bounds):
         pending = next(rows, None)
         while pending is not None or not sizes:
             # The PMTiles writer requires one entry for an empty product; all other absent tiles decode as empty.
-            tile = pending[0] if pending else zxy_to_tileid(PRODUCT_ZOOMS[name], 0, 0)
+            tile = pending[0] if pending else zxy_to_tileid(ZOOMS[name], 0, 0)
             elements = []
             while pending is not None and pending[0] == tile:
                 elements.append(pending[1])
@@ -651,7 +667,7 @@ def archive_product(db, output, name, source_info, bounds):
                          'min_lon_e7': round(bounds[0]*1e7), 'min_lat_e7': round(bounds[1]*1e7),
                          'max_lon_e7': round(bounds[2]*1e7), 'max_lat_e7': round(bounds[3]*1e7)},
                         {'name': f'Polku OSM {name}', 'format': 'json', 'schema': 1,
-                         'attribution': ATTRIBUTION, 'license': LICENSE, 'source': source_info})
+                         'attribution': attribution, 'license': license, 'source': source_info})
     return {'archive_bytes': output.stat().st_size, 'features': features, 'tiles': len(sizes), 'tile_gzip_bytes': distribution(sizes),
             'tile_raw_bytes': distribution(raw_sizes), 'max_tile': max_tile}
 
@@ -697,12 +713,27 @@ def write_identities(db, path):
             out.write(json_bytes(row)+b'\n')
 
 
-def build_dataset(source, output, source_info, *, full_country=False, started=None, country='finland', coverage=None):
+def read_nls(path):
+    """The NLS surface sidecar's rows and credit, or none: a missing or unreadable sidecar leaves the product out."""
+    from tools.osm_data import nls_surface  # here, since nls_surface imports this module
+    try:
+        return nls_surface.read(path)
+    except (OSError, EOFError, ValueError) as error:
+        print(f'::warning::No NLS surface estimates in this build: {error}', flush=True)
+        return {}, None
+
+
+def build_dataset(source, output, source_info, *, full_country=False, started=None, country='finland', coverage=None,
+                  nls_surface=None):
     """Build and atomically expose a fresh directory; fixture builds omit country gates."""
     if sys.version_info < (3, 14):
         raise RuntimeError('Python 3.14+ is required for deterministic PMTiles gzip headers')
     if country not in COUNTRIES:
         raise ValueError('Unsupported OSM country')
+    if nls_surface and country != 'finland':
+        raise ValueError('NLS surface estimates are for Finland only')
+    nls, nls_credit = read_nls(nls_surface) if nls_surface else ({}, None)
+    products = [*PRODUCT_ZOOMS, *(['nls'] if nls else [])]
     samples = COUNTRY_SAMPLES[country] if full_country else SAMPLES
     started = time.monotonic() if started is None else started
     source, output = Path(source), Path(output)
@@ -716,7 +747,7 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
         with closing(sqlite3.connect(tmp / 'staging.sqlite')) as db:
             print(f'Staging {country} source', flush=True)
             stage_at = time.monotonic()
-            handler = stage_source(source, db, tmp / 'nodes.idx')
+            handler = stage_source(source, db, tmp / 'nodes.idx', nls)
             stage_seconds = time.monotonic() - stage_at
             print(f'Staged in {stage_seconds:.1f} s; writing archives', flush=True)
             if full_country:
@@ -732,9 +763,12 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
                 raise ValueError('Complete-Finland source has no lighting ways')
             stats['stage_seconds'] = stage_seconds
             stats['products'] = {}
-            for name in PRODUCT_ZOOMS:
+            for name in products:
                 print(f'Writing {country} {name} archive', flush=True)
-                stats['products'][name] = archive_product(db, stage / f'{name}.pmtiles', name, source_info, handler.bounds)
+                credit = (nls_credit, NLS_LICENSE) if name == 'nls' else (ATTRIBUTION, LICENSE)
+                stats['products'][name] = archive_product(db, stage / f'{name}.pmtiles', name, source_info, handler.bounds, *credit)
+            if nls:
+                stats['products']['nls'].update(sidecar_rows=len(nls), stale=handler.nls_stale)
             stats['products']['inspection']['incomplete_relations'] = handler.incomplete_inspection
             stats['products']['places']['incomplete_left_out'] = handler.incomplete_places
             # tagged reedbeds osmium couldn't assemble (broken rings, missing members) stay generic wetland on the map
@@ -774,8 +808,8 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
             datasets[name] = {'format': 'pmtiles-json', 'schema': 1, 'zoom': zoom,
                               'url': record['path'], 'bytes': record['bytes'], 'sha256': record['sha256'],
                               'tiles': stats['tiles'] if name == 'ways' else stats['lighting']['tiles']}
-        for name, zoom in PRODUCT_ZOOMS.items():
-            product = stats['products'][name]
+        for name in products:
+            zoom, product = ZOOMS[name], stats['products'][name]
             validate_archive(stage / f'{name}.pmtiles', product['tiles'], zoom, samples=samples)
             record = file_record(stage / f'{name}.pmtiles')
             datasets[name] = {'format': 'pmtiles-json', 'schema': 1, 'zoom': zoom, 'url': record['path'],
@@ -785,11 +819,13 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
                 datasets[name]['nearby_complete'] = product['incomplete_relations'] == 0
             if name == 'trails' and 'cycleway' in TRAIL_HIGHWAYS:
                 datasets[name]['cycleways'] = True
+            if name == 'nls':
+                datasets[name].update(attribution=nls_credit, license=NLS_LICENSE)
         stats['build_seconds'] = round(time.monotonic() - started, 3)
         peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         stats['peak_rss_bytes'] = peak if sys.platform == 'darwin' else peak * 1024
         (stage / 'measurements.json').write_bytes(json_bytes(stats) + b'\n')
-        (stage / 'LICENSE.txt').write_text(LICENSE_TEXT, encoding='utf-8')
+        (stage / 'LICENSE.txt').write_text(LICENSE_TEXT + nls_license(datasets), encoding='utf-8')
         if coverage is None and full_country:
             coverage = json.loads((Path(__file__).resolve().parents[2] / f'data/{country}-coverage.geojson').read_bytes())
         content_hash = hashlib.sha256(json_bytes({'datasets': datasets, 'coverage': coverage})).hexdigest()
@@ -864,8 +900,13 @@ def inspect_source(source, md5_file, country='finland', snapshot='latest', sourc
     return info
 
 
+def nls_license(datasets):
+    d = datasets.get('nls')
+    return f"\n{d['url']}: paved or unpaved estimated from {d['attribution']} ({d['license']['url']}).\n" if d else ''
+
+
 def build_release(source, output, md5_file, country='finland', coverage_file=None, snapshot='latest',
-                  source_url=None, clipped_with=None):
+                  source_url=None, clipped_with=None, nls_surface=None):
     source, output = Path(source), Path(output)
     if output.exists():
         raise FileExistsError(f'Release already exists: {output}')
@@ -875,7 +916,8 @@ def build_release(source, output, md5_file, country='finland', coverage_file=Non
     if coverage_file:
         source_info['coverage'] = {'path': Path(coverage_file).as_posix(),
                                    'sha256': hashlib.sha256(Path(coverage_file).read_bytes()).hexdigest()}
-    return build_dataset(source, output, source_info, full_country=True, started=started, country=country, coverage=coverage)
+    return build_dataset(source, output, source_info, full_country=True, started=started, country=country, coverage=coverage,
+                         nls_surface=nls_surface)
 
 
 def main():
@@ -888,9 +930,10 @@ def main():
     parser.add_argument('--snapshot', default='latest', help='Geofabrik latest or a consistent YYMMDD country snapshot')
     parser.add_argument('--source-url', help="the mirror's Europe export this country was clipped from")
     parser.add_argument('--clipped-with', help='the tool and strategy that clipped it with --coverage, for the manifest')
+    parser.add_argument('--nls-surface', type=Path, help="Finland only: nls_surface.py's sidecar, for the nls product")
     args = parser.parse_args()
     manifest = build_release(args.source, args.output, args.md5, args.country, args.coverage, args.snapshot,
-                             args.source_url, args.clipped_with)
+                             args.source_url, args.clipped_with, args.nls_surface)
     print(json.dumps({'release': manifest['release'], 'output': str(args.output),
                       'ways': manifest['datasets']['ways']}, indent=2), flush=True)
 

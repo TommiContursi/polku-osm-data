@@ -75,6 +75,21 @@ class HealthTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/('points'+str(read)))
 
+    def test_finlands_nls_surface_estimates_are_one_archive_more(self):
+        for read in [37,36]:
+            with self.subTest(read=read):
+                live=pointer(self.m)
+                live['datasets']={str(i):{'url':'releases/new/'+str(i)+'.pmtiles'} for i in range(28)}
+                live['datasets'].update({k:{'url':'releases/new/'+k+'.pmtiles'} for c in ['','sweden-','norway-','estonia-'] for k in [c+'wetlands',c+'points']})
+                live['datasets']['nls']={'url':'releases/new/nls.pmtiles'}
+                def browser(*args,**kwargs):
+                    products={'network':[{'url':'https://data.example/polku-osm/'+d['url']} for d in list(live['datasets'].values())[:read]]}
+                    json.dump({'cases':{'desktop':[dict(products,lighting={'network':[]},details={})]*16,'phone_emulated':[dict(products,lighting={'network':[]},details={})]*16}},kwargs['stdout'])
+                with patch.object(health.p,'check',return_value=live),patch.object(health.subprocess,'run',side_effect=browser):
+                    if read==37:self.assertEqual(health.verify(self.root/('nls'+str(read)))['archive_count'],37)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/('nls'+str(read)))
+
     def test_a_dataset_in_cells_is_read_through_its_cells(self):
         cell={'path':'c.pmtiles','bytes':10,'sha256':'c'*64}
         body=json.dumps({'schema':1,'zoom':14,'cells':[[14,1,1,10,'c'*64]]}).encode()

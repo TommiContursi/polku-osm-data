@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from tools.osm_data.builder import COUNTRIES, PRODUCT_ZOOMS, LICENSE_TEXT, file_record, json_bytes, identity_rows, source_kind
+from tools.osm_data.builder import COUNTRIES, PRODUCT_ZOOMS, LICENSE_TEXT, nls_license, file_record, json_bytes, identity_rows, source_kind
 from tools.osm_data.publish import local_release, validate
 from tools.osm_data.geometry_source import load_inputs, input_receipt
 from pmtiles.reader import Reader, MmapSource
@@ -28,7 +28,8 @@ def bundle(releases, output, *, geometry=None):
         if country not in COUNTRIES:raise ValueError('Unsupported country')
         if country in inputs:raise ValueError('Duplicate country')
         kinds.add(source_kind(m['source'],country))
-        if set(m['datasets'])!={'ways','lit',*PRODUCT_ZOOMS}:raise ValueError('Country product set is incomplete')
+        # Finland's NLS surface estimates are there only when the build had a sidecar (builder.py, Polku #1799)
+        if set(m['datasets'])-({'nls'} if country=='finland' else set())!={'ways','lit',*PRODUCT_ZOOMS}:raise ValueError('Country product set is incomplete')
         inputs[country]=(path,m)
     if set(inputs)!=set(COUNTRIES):raise ValueError('Exactly the four supported countries are required')
     stamps={m['source']['timestamp'] for _,m in inputs.values()}
@@ -91,7 +92,7 @@ def bundle(releases, output, *, geometry=None):
             os.link(geo_root/'measurements.json',stage/'geometry-measurements.json')
             datasets['geometry'] = {**d,'url':'geometry.pmtiles'}
         reference = ('\nLocal schema 2 geometry contains original fragments and containment seeds. Reference source: '+shared[1]['source']['url']+'\n') if shared else ''
-        (stage/'LICENSE.txt').write_text(LICENSE_TEXT+'\nSources:\n'+'\n'.join(s['url'] for s in sources)+'\n'+reference)
+        (stage/'LICENSE.txt').write_text(LICENSE_TEXT+nls_license(datasets)+'\nSources:\n'+'\n'.join(s['url'] for s in sources)+'\n'+reference)
         (stage/'measurements.json').write_bytes(json_bytes({'bundle_seconds':time.monotonic()-started,
             'overlap':overlap,'archive_bytes':sum(d['bytes'] for d in datasets.values()),
             'countries':{c:json.loads((p/'measurements.json').read_bytes()) if (p/'measurements.json').exists() else {} for c,(p,_) in inputs.items()}})+b'\n')
