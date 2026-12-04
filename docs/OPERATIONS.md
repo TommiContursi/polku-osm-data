@@ -335,7 +335,8 @@ manifest, the archive's metadata and `LICENSE.txt`.
 live z14 cells, read a cell at a time and removed once read (4.7 GB). It writes the sidecar `nls-surface.tsv.gz` and
 keeps it 90 days as the `nls-surface` artifact; it writes nothing to the host. Expect a few hours. The weekly build
 gives Finland's builder the newest sidecar from `main`; without one it warns and the release has no `nls` product.
-Run it at least every 90 days. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#nls-surface-estimates).
+Run it at least every 90 days. Not before Polku's browser check reads `nls`: health requires every archive to be read, so
+the first release with it couldn't be promoted. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#nls-surface-estimates).
 
 By hand, with polku-mml live:
 
