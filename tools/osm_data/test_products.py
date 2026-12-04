@@ -18,6 +18,9 @@ EXTRA = '''
 <node id="8" lon="0.009" lat="-0.005"><tag k="ford" v="no"/></node>
 <node id="12" lon="0.010" lat="-0.005"><tag k="waterway" v="rapids"/></node>
 <node id="13" lon="0.011" lat="-0.005"><tag k="hazard" v="thin_ice"/></node>
+<node id="14" lon="0.012" lat="-0.005"><tag k="waterway" v="dam"/><tag k="name" v="Dam"/></node>
+<node id="15" lon="0.013" lat="-0.005"><tag k="waterway" v="lock_gate"/></node>
+<node id="16" lon="0.014" lat="-0.005"><tag k="waterway" v="portage"/></node>
 '''
 WAYS = '''
 <way id="20"><nd ref="1"/><nd ref="2"/><tag k="barrier" v="fence"/></way>
@@ -34,6 +37,10 @@ WAYS = '''
 <way id="33"><nd ref="1"/><nd ref="2"/><tag k="ice_road" v="no"/></way>
 <way id="34"><nd ref="1"/><nd ref="2"/><tag k="barrier" v="retaining_wall"/></way>
 <way id="35"><nd ref="1"/><nd ref="2"/><tag k="natural" v="tree_row"/></way>
+<way id="36"><nd ref="1"/><nd ref="2"/><tag k="waterway" v="weir"/></way>
+<way id="37"><nd ref="1"/><nd ref="2"/><tag k="waterway" v="canal"/><tag k="lock" v="yes"/></way>
+<way id="38"><nd ref="1"/><nd ref="2"/><tag k="canoe" v="portage"/></way>
+<way id="39"><nd ref="1"/><nd ref="2"/><tag k="lock" v="yes"/></way>
 '''
 REL = '''<relation id="200"><member type="way" ref="23" role="outer"/>
 <tag k="tourism" v="camp_site"/><tag k="custom:tag" v="full tags"/></relation>'''
@@ -58,7 +65,7 @@ class ProductTests(unittest.TestCase):
         text = text.replace('  <relation id="100">', WAYS + '  <relation id="100">').replace('</osm>', REL + '</osm>')
         out, manifest = self.build(text)
         for name, zoom, ids in [('trails', 13, [4, 5, 10, 20, 24, 25, 29, 34, 35]), ('winter', 12, [21, 24, 30, 31, 32]),
-                                ('hazards', 11, [6, 12, 22, 28]), ('places', 12, [7, 23, 200])]:
+                                ('hazards', 11, [6, 12, 22, 28]), ('barriers', 11, [14, 15, 36, 37, 38]), ('places', 12, [7, 23, 200])]:
             self.assertIn(name, manifest['datasets'])
             self.assertEqual(manifest['datasets'][name]['zoom'], zoom)
             els = self.tile(out, name, zoom)
@@ -76,7 +83,7 @@ class ProductTests(unittest.TestCase):
 
     def test_empty_products_are_declared_without_claiming_failed_extraction(self):
         out, manifest = self.build(OSM)
-        for name in ['winter', 'hazards', 'places']:
+        for name in ['winter', 'hazards', 'barriers', 'places']:
             self.assertIn(name, manifest['datasets'])
             self.assertEqual(manifest['datasets'][name]['features'], 0)
 

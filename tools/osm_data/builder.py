@@ -103,7 +103,7 @@ LICENSE = {
     'name': 'Open Database License 1.0',
     'url': 'https://opendatacommons.org/licenses/odbl/1-0/',
 }
-PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12}
+PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'barriers': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12}
 BARRIERS = set(('gate lift_gate swing_gate sliding_gate wicket_gate hampshire_gate bump_gate chain rope bar block '
                 'stile kissing_gate turnstile horse_stile full-height_turnstile cycle_barrier motorcycle_barrier '
                 'log fallen_tree windfall debris').split())
@@ -143,6 +143,15 @@ class ReedbedWays:
 TRAIL_HIGHWAYS = {'path', 'bridleway', 'steps', 'track', 'cycleway'}
 
 
+def is_barrier(kind, tags):
+    """River barriers, locks and mapped canoe portages (Polku #1583, #1617): Polku's Overpass query for them."""
+    w = tags.get('waterway', '')
+    if kind == 'node':
+        return w in {'dam', 'weir', 'waterfall', 'lock_gate'}
+    return (w in {'dam', 'weir', 'waterfall', 'lock_gate', 'portage'} or bool(w) and tags.get('lock') == 'yes' or
+            tags.get('canoe') == 'portage' or tags.get('portage') == 'yes')
+
+
 def products(kind, tags):
     result = []
     h = tags.get('highway')
@@ -169,6 +178,8 @@ def products(kind, tags):
         result.append('trails')
     if hazard:
         result.append('hazards')
+    if is_barrier(kind, tags):
+        result.append('barriers')
     if is_stay(tags):
         result.append('places')
     if is_point(tags):
