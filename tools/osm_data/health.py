@@ -24,7 +24,7 @@ def verify(output,release_dir=None):
         p.require(live==p.current(expected),'Live release differs from the just-published candidate')
     else:
         live=p.check(url)
-    env=dict(os.environ,POLKU_URL='https://polku.si/')
+    env=dict(os.environ,POLKU_URL='https://polkumap.com/')
     with (output/'browser.json').open('w') as stdout,(output/'browser.log').open('w') as stderr:
         subprocess.run([sys.executable,'tools/osm_data/measure_browser.py','--country','all'],
                        env=env,stdout=stdout,stderr=stderr,check=True,timeout=480)  # (a run took 168 s, the next over 180)

@@ -1,6 +1,6 @@
 # Polku's OpenStreetMap data
 
-The build behind the OpenStreetMap data that [Polku](https://polku.si) reads: complete roads,
+The build behind the OpenStreetMap data that [Polku](https://polkumap.com) reads: complete roads,
 paths, lighting, trail details, winter ways, water hazards, river barriers, overnight places, reedbeds, points
 (fire places, springs, cave entrances, bunkers and tar kilns),
 full-tag inspection and area geometry for Finland, Sweden, Norway and Estonia, as static
@@ -58,7 +58,7 @@ Schedules are in each workflow. Polku's badges show only while Polku is public.
 3. **Polku's own weekly job** finds the candidate (`publish.py candidate`), runs the app's
    checks against it in a browser, and promotes it with Polku's credentials in a job that holds
    only this repository's code at a pinned commit (`publish.py promote`). A job without
-   credentials then checks polku.si in a browser (`health.py`), and another rolls back
+   credentials then checks polkumap.com in a browser (`health.py`), and another rolls back
    (`publish.py rollback`) if that fails. Rollback by hand is Polku's too. This repository never checks out Polku, and holds no token
    of Polku's.
 4. **Daily at 07:17 UTC** this repository checks the live files: freshness (at most 14 days

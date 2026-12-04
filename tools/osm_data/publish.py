@@ -493,7 +493,7 @@ def in_place(ftp, base, manifest, raw):
 
 def get(url, byte_range=None, immutable=False, encoding='gzip, br'):
     # The host can reject Python's default user agent, though browser requests succeed.
-    headers = {'Origin': 'https://polku.si', 'Accept-Encoding': encoding,
+    headers = {'Origin': 'https://polkumap.com', 'Accept-Encoding': encoding,
                'User-Agent': 'Mozilla/5.0'}
     if byte_range:
         start, end, size = byte_range
@@ -1133,7 +1133,7 @@ def verify_access():
         except OSError:
             above = False
     request = urllib.request.Request(config[-2] + '/current.json', method='HEAD',
-                                    headers={'Origin': 'https://polku.si', 'User-Agent': 'Mozilla/5.0'})
+                                    headers={'Origin': 'https://polkumap.com', 'User-Agent': 'Mozilla/5.0'})
     try:
         response = urllib.request.urlopen(request, timeout=30)
     except HTTPError as error:

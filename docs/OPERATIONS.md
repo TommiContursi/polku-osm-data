@@ -154,7 +154,7 @@ credentials apart:
    that fails. The predecessor is saved for rollback. A rerun after promotion only finishes the
    receipt.
 3. **live** (Polku's checkout, no credentials): `health.py osm-health --release-dir osm-promote`
-   requires the promoted release to be live and runs Polku's browser checks against polku.si.
+   requires the promoted release to be live and runs Polku's browser checks against polkumap.com.
 4. **rollback**, only when the live check failed (only this repository's checkout, the
    environment): `publish.py rollback --manifest <the saved predecessor> --expected-current
    RELEASE` finds the predecessor's every file at its size over SFTP and reads its manifest and
@@ -321,7 +321,7 @@ they aren't checked with Polku's key, and a missed sheet would leave a stale til
 - **Promotion** is Polku's `mml-promote.yml`, run by hand, like the OSM data's. `mml.py candidate` finds a
   candidate built after the live release, over public HTTP only, and Polku's check reads it in the app. Then
   `mml.py promote` promotes it as `publish.py` does the OSM data's: every file and cell at its size, and the
-  pointer it replaced saved. If polku.si then fails its check, `mml.py restore` puts that pointer back, unless
+  pointer it replaced saved. If polkumap.com then fails its check, `mml.py restore` puts that pointer back, unless
   another release went live meanwhile.
 
 A smaller **box** tests the whole job. A pull request that changes the job updates central Helsinki in two parts and
@@ -436,7 +436,7 @@ ODbL for OSM's data, CC BY 4.0 for NLS's names and GeoNames' towns, all named in
   16 GiB. A run that stops before the end is dispatched again: it extracts again and sends only the cells still
   missing.
 - **Promotion** is Polku's `terrain-promote.yml`, by hand: `terrain.py candidate`, then `terrain.py promote` and,
-  if polku.si then fails its check, `terrain.py restore`, as the NLS background map's.
+  if polkumap.com then fails its check, `terrain.py restore`, as the NLS background map's.
 
 A smaller **box** tests the whole job; a pull request that changes it extracts central Helsinki and uploads nothing.
 Mapterhorn adds no licence of its own: each source's licence and credit is in `attribution.json`, Mapterhorn's own
