@@ -31,13 +31,14 @@ class CountryTests(unittest.TestCase):
         self.assertEqual(len(result['coordinates'][1]),1)
         with self.assertRaises(ValueError):builder.parse_poly('none\n1\nnan 2\nEND\nEND')
 
-    def inputs(self,root,*,conflict=False,mixed=False,mirror=False,mixed_source=False):
+    def inputs(self,root,*,conflict=False,mixed=False,mirror=False,mixed_source=False,nls=None):
         paths=[]
         for i,country in enumerate(COUNTRIES):
             p=root/country;p.mkdir();paths.append(p)
             files={'ways.pmtiles':b'fixture archive', 'LICENSE.txt':b'OpenStreetMap ODbL',
                    'identities.jsonl.gz':gzip.compress(json.dumps(['way',10,('b' if conflict and i==1 else 'a')*64]).encode()+b'\n',mtime=0)}
             zooms={'ways':14,'lit':13,'trails':13,'winter':12,'hazards':11,'barriers':11,'places':12,'inspection':14,'wetlands':12,'points':12}
+            if nls==country:zooms['nls']=12
             for name in zooms:
                 files.setdefault(name+'.pmtiles',('fixture '+name).encode())
             records=[]
@@ -49,6 +50,7 @@ class CountryTests(unittest.TestCase):
                 source={'url':builder.MIRROR+'europe-latest.osm.pbf',
                         'clipped':{'with':'osmium 1.16.0 extract --strategy complete_ways'}}
             manifest={'schema':1,'country':country,'release':country+'-fixture','source':{**source,'timestamp':'2026-11-0'+('2' if mixed and i==1 else '1')+'T00:00:00Z','sha256':str(i)*64,'bytes':100},'bounds':[-1,-1,1,1],'coverage':COVERAGE,'files':records,'attribution':'© OpenStreetMap contributors','license':builder.LICENSE,'datasets':{name:{'format':'pmtiles-json','schema':1,'zoom':z,'url':name+'.pmtiles','bytes':len(files[name+'.pmtiles']),'sha256':hashlib.sha256(files[name+'.pmtiles']).hexdigest()} for name,z in zooms.items()}}
+            if nls==country:manifest['datasets']['nls'].update(attribution='© NLS fixture',license=builder.NLS_LICENSE)
             (p/'manifest.json').write_text(json.dumps(manifest))
         return paths
 
@@ -70,6 +72,22 @@ class CountryTests(unittest.TestCase):
             self.assertFalse(any(f['path'].endswith('jsonl.gz') for f in m['files']),'identity reports are build evidence, not browser downloads')
             from tools.osm_data.publish import local_release,current,validate
             local_release(out);validate(current(m),pointed=True)
+
+    def test_only_finland_may_bring_nls_surface_estimates(self):
+        module=self.module()
+        geometry=importlib.import_module('tools.osm_data.geometry_source')
+        from tools.osm_data.test_geometry_source import GeometrySourceTests
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'fi';root.mkdir();paths=self.inputs(root,nls='finland')
+            m=module.bundle(paths,root/'bundle')
+            self.assertEqual((m['datasets']['nls']['country'],m['datasets']['nls']['url']),('finland','finland-nls.pmtiles'))
+            self.assertNotIn('sweden-nls',m['datasets'])
+            self.assertIn('finland-nls.pmtiles: paved or unpaved estimated from © NLS fixture',(root/'bundle'/'LICENSE.txt').read_text())
+            for name in ('geo-fi','geo-se','se'):(Path(tmp)/name).mkdir()
+            geometry.load_inputs(GeometrySourceTests().inputs(Path(tmp)/'geo-fi',nls='finland'))
+            paths=self.inputs(Path(tmp)/'se',nls='sweden')
+            with self.assertRaisesRegex(ValueError,'incomplete'):module.bundle(paths,Path(tmp)/'se'/'bundle')
+            with self.assertRaisesRegex(ValueError,'Incomplete'):geometry.load_inputs(GeometrySourceTests().inputs(Path(tmp)/'geo-se',nls='sweden'))
 
     def test_conflicting_ids_or_mixed_epochs_cannot_be_promoted(self):
         module=self.module()

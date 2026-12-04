@@ -42,7 +42,7 @@ def load_inputs(paths):
         if country not in COUNTRIES or country in inputs:
             raise ValueError('Exactly the four distinct supported countries are required')
         kinds.add(source_kind(m['source'],country))
-        if set(m['datasets']) != {'ways','lit',*PRODUCT_ZOOMS} or not m.get('coverage'):
+        if set(m['datasets']) - ({'nls'} if country == 'finland' else set()) != {'ways','lit',*PRODUCT_ZOOMS} or not m.get('coverage'):
             raise ValueError('Incomplete country products or coverage')
         records = {f['path']:f for f in m['files']}
         for name in ('geometry-roots.jsonl.gz','identities.jsonl.gz'):
