@@ -44,7 +44,10 @@ FORMAT = '# polku nls-surface 1'
 
 
 def node_hash(nodes):
-    return hashlib.sha256(','.join(map(str, nodes)).encode()).hexdigest()[:16]
+    """A way's fingerprint from its (node id, lon, lat), coordinates rounded to 7 decimals: a node moved since the
+    match changes it too."""
+    return hashlib.sha256(','.join(f'{ref}:{round(lon, 7):.7f}:{round(lat, 7):.7f}' for ref, lon, lat in nodes)
+                          .encode()).hexdigest()[:16]
 
 
 def silent(tags):
@@ -170,7 +173,7 @@ class Highways(osmium.SimpleHandler):
             px, py = ax + t * (bx - ax), ay + t * (by - ay)
             samples.append((tile(px, py), way.id, px, py, heading(ax, ay, bx, by)))
         self.db.executemany('INSERT INTO samples VALUES (?,?,?,?,?)', samples)
-        self.db.execute('INSERT INTO ways VALUES (?,?,?,?)', (way.id, node_hash([n.ref for n in way.nodes]), len(samples),
+        self.db.execute('INSERT INTO ways VALUES (?,?,?,?)', (way.id, node_hash((n.ref, n.lon, n.lat) for n in way.nodes), len(samples),
                                                              tags['highway'] == 'track'))
 
 
@@ -211,13 +214,12 @@ def decide(samples, mtk, osm, tracks=()):
     out = []
     for px, py, h, way in samples:
         m = metres(py)
-        reach = NEAR / m
-        found = []
+        found = []  # out to NEAR + SLACK: a line with the other value just beyond NEAR still makes it ambiguous
         for gid, cls, pav, ax, ay, bx, by in around(mtk_cells, px, py):
             fx, fy, d = foot(px, py, ax, ay, bx, by)
-            if d <= reach and turn(h, heading(ax, ay, bx, by)) <= ANGLE:
+            if d <= (NEAR + SLACK) / m and turn(h, heading(ax, ay, bx, by)) <= ANGLE:
                 found.append((d, gid, cls, pav, fx, fy, heading(ax, ay, bx, by)))
-        if not found:
+        if not found or min(found)[0] > NEAR / m:
             out.append('none')
             continue
         d, gid, cls, pav, fx, fy, mh = min(found)

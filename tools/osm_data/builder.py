@@ -387,7 +387,7 @@ class Stager(osmium.SimpleHandler):
         row = self.nls.get(way.id)
         if row and primary and self.silent(way.tags):
             # an estimate of its own beside the way, never on it: a border way's copies must stay identical (bundle.py)
-            if row[0] == self.node_hash(nodes):
+            if row[0] == self.node_hash((ref, g['lon'], g['lat']) for ref, g in zip(nodes, geometry)):
                 self.product(['nls'], {'type': 'nls', 'id': way.id, 'surface': row[1]}, tiles)
                 self.nls_applied += 1
             else:

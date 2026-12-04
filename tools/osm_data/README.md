@@ -106,10 +106,10 @@ have none of `surface`, `smoothness`, `tracktype` or `mtb:scale`, and writes the
 # polku nls-surface 1
 # © Maanmittauslaitos, Maastotietokanta 11/2026, National Land Survey of Finland, CC BY 4.0; polku-mml <release>
 way	nodes	surface
-123456	<first 16 hex digits of the SHA-256 of the way's node ids, comma-separated>	unpaved
+123456	<first 16 hex digits of the SHA-256 of the way's nodes, id:lon:lat to 7 decimals, comma-separated>	unpaved
 ```
 
-The builder keeps a row only while its way is still silent and its node hash still matches, so an edited way goes
+The builder keeps a row only while its way is still silent and its node hash still matches, so an edited or moved way goes
 back to unknown. Each such way becomes `{"type":"nls","id":<way id>,"surface":"paved"|"unpaved"}` in the `nls`
 product at z12, in the tiles the way touches. The OSM way stays as OSM has it: a border way's copies in two countries
 must be identical. The dataset record and the archive's metadata carry the sidecar's credit and CC BY 4.0, and

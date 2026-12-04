@@ -74,6 +74,10 @@ class Decide(unittest.TestCase):
         self.assertEqual(N.decide([self.sample()], far, []), ['none'])
         self.assertEqual(N.decide([self.sample()], across, []), ['none'])
 
+    def test_a_line_with_the_other_value_just_beyond_reach_still_makes_it_ambiguous(self):
+        mtk = [(5, 12141, 1, 0, self.Y + 47, 2000, self.Y + 47), (6, 12131, 2, 0, self.Y - 60, 2000, self.Y - 60)]  # 14 m, 18 m
+        self.assertEqual(N.decide([self.sample()], mtk, []), ['ambiguous'])
+
     def test_two_lines_that_disagree_close_together_are_ambiguous(self):
         mtk = [(5, 12141, 1, 0, self.Y + 5, 2000, self.Y + 5), (6, 12131, 2, 0, self.Y - 10, 2000, self.Y - 10)]
         self.assertEqual(N.decide([self.sample()], mtk, []), ['ambiguous'])
@@ -108,9 +112,11 @@ class Sidecar(unittest.TestCase):
                 stream.write(f'{N.FORMAT}\n# © NLS\nway\tnodes\tsurface\n12\tabcd\tunpaved\n')
             self.assertEqual(N.read(path), ({12: ('abcd', 'unpaved')}, '© NLS'))
 
-    def test_hash_follows_the_node_ids(self):
-        self.assertEqual(N.node_hash([1, 2, 3]), N.node_hash([1, 2, 3]))
-        self.assertNotEqual(N.node_hash([1, 2, 3]), N.node_hash([1, 3, 2]))
+    def test_hash_follows_the_nodes_and_their_places(self):
+        way = [(1, 24.5, 60.3), (2, 24.5001, 60.3), (3, 24.5002, 60.3001)]
+        self.assertEqual(N.node_hash(way), N.node_hash(list(way)))
+        self.assertNotEqual(N.node_hash(way), N.node_hash([way[0], way[2], way[1]]))
+        self.assertNotEqual(N.node_hash(way), N.node_hash(way[:2] + [(3, 24.5002, 60.30011)]), 'a moved node changes it')
 
 
 if __name__ == '__main__':

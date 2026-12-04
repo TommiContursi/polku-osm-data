@@ -188,10 +188,14 @@ class BuilderTests(unittest.TestCase):
         osm = OSM.replace('</osm>', '''  <way id="13"><nd ref="1"/><nd ref="3"/><tag k="highway" v="residential"/></way>
   <way id="14"><nd ref="2"/><nd ref="3"/><tag k="highway" v="track"/><tag k="surface" v="gravel"/></way>
   <way id="15"><nd ref="1"/><nd ref="2"/><tag k="highway" v="service"/></way>
+  <way id="16"><nd ref="1"/><nd ref="3"/><tag k="highway" v="unclassified"/></way>
 </osm>''')
         credit = '© Maanmittauslaitos, National Land Survey of Finland, CC BY 4.0; polku-mml fixture'
-        rows = [(13, nls_surface.node_hash([1, 3]), 'unpaved'), (14, nls_surface.node_hash([2, 3]), 'paved'),
-                (15, nls_surface.node_hash([2, 1]), 'paved')]  # 14 has a surface, 15's nodes have changed
+        at = {1: (-0.01, -0.01), 2: (0.06, -0.01), 3: (0.065, -0.015)}
+        nodes = lambda *refs: nls_surface.node_hash((r, *at[r]) for r in refs)
+        rows = [(13, nodes(1, 3), 'unpaved'), (14, nodes(2, 3), 'paved'),
+                (15, nodes(2, 1), 'paved'),  # 14 has a surface, 15's nodes have changed
+                (16, nls_surface.node_hash([(1, -0.01, -0.01), (3, 0.065, -0.016)]), 'paved')]  # 16's node 3 has moved
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'source.osm'
             source.write_text(osm)
@@ -211,7 +215,7 @@ class BuilderTests(unittest.TestCase):
                     for e in json.loads(gzip.decompress(data))['elements'] if e['id'] == 13]
             self.assertTrue(ways and all(w['tags'] == {'highway': 'residential'} for w in ways), 'the OSM way stays as OSM has it')
             measured = json.loads((out / 'measurements.json').read_bytes())['products']['nls']
-            self.assertEqual((measured['sidecar_rows'], measured['stale']), (3, 1))
+            self.assertEqual((measured['sidecar_rows'], measured['stale']), (4, 2))
             self.assertIn(credit, (out / 'LICENSE.txt').read_text())
             for name, body in [('missing', None), ('broken', b'not a sidecar')]:
                 with self.subTest(sidecar=name):
