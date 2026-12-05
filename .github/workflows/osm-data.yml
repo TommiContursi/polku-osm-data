@@ -345,6 +345,14 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.14.3'
+      - name: tippecanoe 2.79.0, pinned, for the trail tiles' tests (Polku #1828)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev zlib1g-dev
+          git clone --quiet https://github.com/felt/tippecanoe.git "$RUNNER_TEMP/tippecanoe"
+          git -C "$RUNNER_TEMP/tippecanoe" checkout --quiet 68ab8dcc229f95b8b25877697d5e8d66783af503
+          make -C "$RUNNER_TEMP/tippecanoe" -j"$(nproc)" tippecanoe tippecanoe-decode
+          sudo install "$RUNNER_TEMP/tippecanoe/tippecanoe" "$RUNNER_TEMP/tippecanoe/tippecanoe-decode" /usr/local/bin/
       - name: Build dependencies and checks
         run: |
           python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/forest-requirements.txt
