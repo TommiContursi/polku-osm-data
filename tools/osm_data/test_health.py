@@ -61,6 +61,20 @@ class HealthTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/('out'+str(read)))
 
+    def test_a_release_with_trail_tiles_needs_every_zoom_read_too(self):
+        for read in [33,32]:
+            with self.subTest(read=read):
+                live=pointer(self.m)
+                live['datasets']={str(i):{'url':'releases/new/'+str(i)+'.pmtiles'} for i in range(28)}
+                live['datasets'].update({f'trailtiles-{z}':{'url':f'releases/new/trailtiles-{z}.pmtiles','kind':'trailtiles'} for z in range(10,15)})
+                def browser(*args,**kwargs):
+                    products={'network':[{'url':'https://data.example/polku-osm/'+d['url']} for d in list(live['datasets'].values())[:read]]}
+                    json.dump({'cases':{'desktop':[dict(products,lighting={'network':[]},details={})]*16,'phone_emulated':[dict(products,lighting={'network':[]},details={})]*16}},kwargs['stdout'])
+                with patch.object(health.p,'check',return_value=live),patch.object(health.subprocess,'run',side_effect=browser):
+                    if read==33:self.assertEqual(health.verify(self.root/('trails'+str(read)))['archive_count'],33)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/('trails'+str(read)))
+
     def test_a_release_with_points_needs_their_four_archives_too(self):
         for read in [36,32]:
             with self.subTest(read=read):

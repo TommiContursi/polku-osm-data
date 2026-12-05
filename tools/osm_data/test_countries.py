@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from tools.osm_data import builder
 from tools.osm_data.test_builder import OSM
+from tools.osm_data.test_trailtiles import trails_archive
 
 COUNTRIES = ['finland','sweden','norway','estonia']
 COVERAGE = {'type':'Polygon','coordinates':[[[-1,-1],[1,-1],[1,1],[-1,1],[-1,-1]]]}
@@ -39,6 +40,7 @@ class CountryTests(unittest.TestCase):
                    'identities.jsonl.gz':gzip.compress(json.dumps(['way',10,('b' if conflict and i==1 else 'a')*64]).encode()+b'\n',mtime=0)}
             zooms={'ways':14,'lit':13,'trails':13,'winter':12,'hazards':11,'barriers':11,'places':12,'inspection':14,'wetlands':12,'points':12}
             if nls==country:zooms['nls']=12
+            files['trails.pmtiles']=trails_archive()  # (the bundle makes the trail tiles from it)
             for name in zooms:
                 files.setdefault(name+'.pmtiles',('fixture '+name).encode())
             records=[]
@@ -68,6 +70,11 @@ class CountryTests(unittest.TestCase):
             self.assertEqual(m['datasets']['sweden-ways']['coverage'],COVERAGE)
             self.assertEqual(len(m['sources']),4)
             self.assertEqual(m['overlap']['duplicates'],3)
+            tiles=m['datasets']['trailtiles-14']
+            self.assertEqual((tiles['kind'],tiles['zoom'],tiles['format'],tiles['source'],tiles['coverage']['coordinates']),
+                             ('trailtiles',14,'pmtiles-mvt',m['source'],[COVERAGE['coordinates']]*4),'one tileset over the four countries')
+            self.assertEqual(tiles['cycleways'],all(m['datasets'][f'{c}trails'].get('cycleways') is True for c in ['','sweden-','norway-','estonia-']))
+            self.assertEqual(json.loads((out/'measurements.json').read_bytes())['trailtiles']['ways'],5,'a way in two countries is drawn once')
             self.assertEqual(module.bundle(paths,root/'second-bundle')['release'],m['release'],'assembly timing does not change immutable data identity')
             self.assertFalse(any(f['path'].endswith('jsonl.gz') for f in m['files']),'identity reports are build evidence, not browser downloads')
             from tools.osm_data.publish import local_release,current,validate
