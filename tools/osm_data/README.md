@@ -148,6 +148,21 @@ RSS and allocated staging blocks. CI separately records runner free disk in ever
 Polku's `measure_browser.py --country all` exercises the combined candidate with Overpass
 forbidden before promotion. Phone measurements are Chrome emulation, not real-device evidence.
 
+## Trail tiles
+
+The bundle makes `trailtiles-<z>.pmtiles`, z10 to z14, from the four countries' `trails` archives (`trailtiles.py`,
+Polku #1828): each way once, as Mapbox Vector Tiles with tippecanoe 2.79.0, one layer `trails`, one archive a zoom
+(MVT, gzip), so `OSM_CELLS` cuts each into cells. Tracks are in from z10, other highways from z12, fences, walls,
+hedges and tree rows at z14 only. z14 keeps every node; lower zooms are simplified. No way is dropped: a tile above 2 MiB
+fails the build. A zoom with no ways has no archive. Each way carries Polku's drawn properties (`class`, `subclass`,
+`osm`, `mtb`, `w`, `vis`, `wf`, `cf`, flags only where true, and the tags `mtb_scale`, `surface`, `bicycle`, `foot`,
+`access`, `width`; fences `osm` and `fence`), the feature ID is the way's. Its other tags stay in `trails`.
+
+The datasets are `trailtiles-<z>`: `kind` `trailtiles`, `format` `pmtiles-mvt` (cells after the cut), `zoom`, `layer`,
+Finland's `source`, the four countries' `bounds`, and `coverage`, a MultiPolygon of the four coverage polygons.
+`measurements.json` has the build's ways, times and tile sizes under `trailtiles`. `health.py` needs each zoom read by
+Polku's browser check.
+
 ## Local geometry format
 
 `geometry.compile_geometry()` compiles a reference-complete source subset and

@@ -12,6 +12,7 @@ import time
 from tools.osm_data.builder import COUNTRIES, PRODUCT_ZOOMS, LICENSE_TEXT, nls_license, file_record, json_bytes, identity_rows, source_kind
 from tools.osm_data.publish import local_release, validate
 from tools.osm_data.geometry_source import load_inputs, input_receipt
+from tools.osm_data import trailtiles
 from pmtiles.reader import Reader, MmapSource
 from pmtiles.tile import Compression, TileType
 
@@ -91,10 +92,11 @@ def bundle(releases, output, *, geometry=None):
             os.link(geo_root/d['url'],stage/'geometry.pmtiles')
             os.link(geo_root/'measurements.json',stage/'geometry-measurements.json')
             datasets['geometry'] = {**d,'url':'geometry.pmtiles'}
+        trails_measured = trail_tiles(inputs, stage, datasets)
         reference = ('\nLocal schema 2 geometry contains original fragments and containment seeds. Reference source: '+shared[1]['source']['url']+'\n') if shared else ''
         (stage/'LICENSE.txt').write_text(LICENSE_TEXT+nls_license(datasets)+'\nSources:\n'+'\n'.join(s['url'] for s in sources)+'\n'+reference)
         (stage/'measurements.json').write_bytes(json_bytes({'bundle_seconds':time.monotonic()-started,
-            'overlap':overlap,'archive_bytes':sum(d['bytes'] for d in datasets.values()),
+            'overlap':overlap,'trailtiles':trails_measured,'archive_bytes':sum(d['bytes'] for d in datasets.values()),
             'countries':{c:json.loads((p/'measurements.json').read_bytes()) if (p/'measurements.json').exists() else {} for c,(p,_) in inputs.items()}})+b'\n')
         finland=inputs['finland'][1]
         digest=hashlib.sha256(json_bytes({'datasets':datasets,'sources':sources})).hexdigest()
@@ -108,6 +110,22 @@ def bundle(releases, output, *, geometry=None):
         (stage/'manifest.json').write_bytes(json_bytes(m)+b'\n')
         os.rename(stage,output)
     return m
+
+
+def trail_tiles(inputs, stage, datasets):
+    """The four countries' trail ways as vector tiles, `trailtiles-<z>` beside their products (trailtiles.py): over the
+    union of the countries' coverage, from the same epoch. The build's measurements."""
+    ms=[inputs[c][1] for c in COUNTRIES]
+    counts,measured=trailtiles.build([(inputs[c][0]/m['datasets']['trails']['url'],m['datasets']['trails'].get('cycleways') is True)
+                                      for c,m in zip(COUNTRIES,ms)],stage,attribution=ms[0]['attribution'])
+    polygons=lambda c:[c['coordinates']] if c['type']=='Polygon' else c['coordinates']
+    coverage={'type':'MultiPolygon','coordinates':[p for m in ms for p in polygons(m['coverage'])]}
+    bounds=[min(m['bounds'][0] for m in ms),min(m['bounds'][1] for m in ms),max(m['bounds'][2] for m in ms),max(m['bounds'][3] for m in ms)]
+    for z,(name,tiles) in counts.items():
+        record=file_record(stage/name)
+        datasets[name.removesuffix('.pmtiles')]={'url':name,'bytes':record['bytes'],'sha256':record['sha256'],'format':'pmtiles-mvt',
+            'schema':1,'zoom':z,'tiles':tiles,'kind':'trailtiles','layer':trailtiles.LAYER,'coverage':coverage,'bounds':bounds,'source':ms[0]['source']}
+    return measured
 
 
 def main():
