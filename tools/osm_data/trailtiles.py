@@ -4,6 +4,7 @@ each into cells. Each way carries only what Polku's style and hover read; the re
 
 import gzip
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -21,9 +22,11 @@ from tools.osm_data.publish import require
 ZOOMS = range(10, 15)
 LAYER = 'trails'
 MAX_TILE = 2 * 1024**2  # gzip bytes: a tile above it fails the build rather than lose ways
-# Tracks from zoom 10, paths, cycle paths and the rest from 12, fences, walls and tree rows at 14 only, as Polku's style
-# draws them (paths at 11 made Jyväskylä's tile 245 KB, for nothing drawn)
+# Tracks from zoom 10; paths, cycle paths and the rest from 10 too, thinned there by length so a forest keeps its paths
+# and a town loses its short pieces (the long from 10, the shorter from 11, the shortest and steps from 12); fences,
+# walls and tree rows at 14 only, as Polku's style draws them
 TRACK_ZOOM, WAY_ZOOM, FENCE_ZOOM = 10, 12, 14
+EARLY = [(300, 10), (100, 11)]  # metres a way needs to be in from that zoom
 TIPPECANOE = ['-l', LAYER, '-Z', str(ZOOMS[0]), '-z', str(ZOOMS[-1]),
               '-r1', '--no-feature-limit', '--no-tile-size-limit',  # every way at every zoom it's given
               '--simplify-only-low-zooms',  # zoom 14 keeps every node: the map overzooms it to 18
@@ -59,6 +62,26 @@ def mtb_class(value):
     return '0-' if raw == '0-' else int(raw[0]) if re.fullmatch(r'[0-6][+-]?', raw) else -1
 
 
+def length(coords):
+    """Metres along the line, on a sphere's local flat approximation (as Polku's geo.js dist())."""
+    out = 0
+    for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
+        k = math.cos(math.radians((y1 + y2) / 2))
+        out += 6371008.8 * math.radians(math.hypot((x2 - x1) * k, y2 - y1))
+    return out
+
+
+def way_zoom(highway, coords):
+    if highway == 'track':
+        return TRACK_ZOOM
+    if highway != 'steps':
+        metres = length(coords)
+        for least, z in EARLY:
+            if metres >= least:
+                return z
+    return WAY_ZOOM
+
+
 def way_properties(way_id, t, every_cycleway):
     yes = lambda k: t.get(k) is not None and t[k] != 'no'
     o = str(t.get('obstacle') or '').lower()
@@ -83,14 +106,14 @@ def feature(element, every_cycleway):
     if element['type'] != 'way':
         return None
     t = element['tags']
+    coords = [[p['lon'], p['lat']] for p in element['geometry']]
     if 'highway' in t:
-        props, low = way_properties(element['id'], t, every_cycleway), TRACK_ZOOM if t['highway'] == 'track' else WAY_ZOOM
+        props, low = way_properties(element['id'], t, every_cycleway), way_zoom(t['highway'], coords)
     else:
         props = {'osm': element['id'], 'fence': 'treerow' if t.get('natural') == 'tree_row' else FENCE.get(t.get('barrier'), t.get('barrier'))}
         low = FENCE_ZOOM
     return {'type': 'Feature', 'id': element['id'], 'tippecanoe': {'minzoom': low},
-            'geometry': {'type': 'LineString', 'coordinates': [[p['lon'], p['lat']] for p in element['geometry']]},
-            'properties': props}
+            'geometry': {'type': 'LineString', 'coordinates': coords}, 'properties': props}
 
 
 def ways(archives):

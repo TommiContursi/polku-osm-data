@@ -49,6 +49,9 @@ class TrailTileTests(unittest.TestCase):
                                               'mud': True, 'tree': True, 'boardwalk': True, 'width': '50 cm'})
         self.assertEqual(f[2]['tippecanoe'], {'minzoom': 12})
         self.assertTrue(f[3]['properties']['cw'])
+        # thinned below 12 by length: the cycleway (1.1 km) from 10, the footway (111 m) from 11, the path (55 m) and steps from 12
+        self.assertEqual([f[3]['tippecanoe'], f[4]['tippecanoe']], [{'minzoom': 10}, {'minzoom': 11}])
+        self.assertEqual(trailtiles.way_zoom('steps', [[0.1, 0.1], [0.1, 0.11]]), 12)
         self.assertNotIn('cw', trailtiles.feature(WAYS[2], False)['properties'], 'a release without every cycleway claims none')
         self.assertNotIn('trail', f[4]['properties'])
         self.assertTrue(f[4]['properties']['wayford'])
@@ -79,7 +82,7 @@ class TrailTileTests(unittest.TestCase):
                     self.assertEqual((h['min_zoom'], h['max_zoom'], h['tile_type'], h['tile_compression']), (z, z, TileType.MVT, Compression.GZIP))
                 decoded = json.loads(subprocess.run(['tippecanoe-decode', str(Path(tmp) / 'a' / name)], check=True, capture_output=True).stdout)
                 ids = sorted({f['properties']['osm'] for tile in decoded['features'] for layer in tile['features'] for f in layer['features']})  # (a way in each tile it crosses)
-                self.assertEqual(ids, [1] if z < 12 else [1, 2, 3, 4] if z < 14 else [1, 2, 3, 4, 5], z)
+                self.assertEqual(ids, {10: [1, 3], 11: [1, 3, 4]}.get(z, [1, 2, 3, 4] if z < 14 else [1, 2, 3, 4, 5]), z)
             self.build(Path(tmp) / 'b', [(src, True), (again, True)])
             for name, _ in counts.values():
                 self.assertEqual((Path(tmp) / 'a' / name).read_bytes(), (Path(tmp) / 'b' / name).read_bytes(), 'same ways, same cells')
