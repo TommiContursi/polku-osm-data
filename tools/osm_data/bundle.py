@@ -116,15 +116,15 @@ def trail_tiles(inputs, stage, datasets):
     """The four countries' trail ways as vector tiles, `trailtiles-<z>` beside their products (trailtiles.py): over the
     union of the countries' coverage, from the same epoch. The build's measurements."""
     ms=[inputs[c][1] for c in COUNTRIES]
-    counts,measured=trailtiles.build([(inputs[c][0]/m['datasets']['trails']['url'],m['datasets']['trails'].get('cycleways') is True)
-                                      for c,m in zip(COUNTRIES,ms)],stage,attribution=ms[0]['attribution'])
+    archives=[(inputs[c][0]/m['datasets']['trails']['url'],m['datasets']['trails'].get('cycleways') is True) for c,m in zip(COUNTRIES,ms)]
+    counts,measured=trailtiles.build(archives,stage,attribution=ms[0]['attribution'])
     polygons=lambda c:[c['coordinates']] if c['type']=='Polygon' else c['coordinates']
     coverage={'type':'MultiPolygon','coordinates':[p for m in ms for p in polygons(m['coverage'])]}
     bounds=[min(m['bounds'][0] for m in ms),min(m['bounds'][1] for m in ms),max(m['bounds'][2] for m in ms),max(m['bounds'][3] for m in ms)]
     for z,(name,tiles) in counts.items():
         record=file_record(stage/name)
         datasets[name.removesuffix('.pmtiles')]={'url':name,'bytes':record['bytes'],'sha256':record['sha256'],'format':'pmtiles-mvt',
-            'schema':1,'zoom':z,'tiles':tiles,'kind':'trailtiles','layer':trailtiles.LAYER,'coverage':coverage,'bounds':bounds,'source':ms[0]['source']}
+            'schema':1,'zoom':z,'tiles':tiles,'kind':'trailtiles','layer':trailtiles.LAYER,'coverage':coverage,'cycleways':all(f for _,f in archives),'bounds':bounds,'source':ms[0]['source']}
     return measured
 
 

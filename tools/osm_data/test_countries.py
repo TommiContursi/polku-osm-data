@@ -73,6 +73,7 @@ class CountryTests(unittest.TestCase):
             tiles=m['datasets']['trailtiles-14']
             self.assertEqual((tiles['kind'],tiles['zoom'],tiles['format'],tiles['source'],tiles['coverage']['coordinates']),
                              ('trailtiles',14,'pmtiles-mvt',m['source'],[COVERAGE['coordinates']]*4),'one tileset over the four countries')
+            self.assertEqual(tiles['cycleways'],all(m['datasets'][f'{c}trails'].get('cycleways') is True for c in ['','sweden-','norway-','estonia-']))
             self.assertEqual(json.loads((out/'measurements.json').read_bytes())['trailtiles']['ways'],5,'a way in two countries is drawn once')
             self.assertEqual(module.bundle(paths,root/'second-bundle')['release'],m['release'],'assembly timing does not change immutable data identity')
             self.assertFalse(any(f['path'].endswith('jsonl.gz') for f in m['files']),'identity reports are build evidence, not browser downloads')

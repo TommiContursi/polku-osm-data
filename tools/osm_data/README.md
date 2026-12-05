@@ -159,7 +159,8 @@ fails the build. A zoom with no ways has no archive. Each way carries Polku's dr
 `access`, `width`; fences `osm` and `fence`), the feature ID is the way's. Its other tags stay in `trails`.
 
 The datasets are `trailtiles-<z>`: `kind` `trailtiles`, `format` `pmtiles-mvt` (cells after the cut), `zoom`, `layer`,
-Finland's `source`, the four countries' `bounds`, and `coverage`, a MultiPolygon of the four coverage polygons.
+Finland's `source`, the four countries' `bounds`, `coverage`, a MultiPolygon of the four coverage polygons, and `cycleways`, true when every country's `trails` has every
+cycleway.
 `measurements.json` has the build's ways, times and tile sizes under `trailtiles`. `health.py` needs each zoom read by
 Polku's browser check.
 
