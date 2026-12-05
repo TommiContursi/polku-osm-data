@@ -155,7 +155,7 @@ class GeometrySourceTests(unittest.TestCase):
                     self.assertEqual(src.exists(),not remove,'only an explicitly selected temporary input is removed')
                     from tools.osm_data.bundle import bundle
                     combined=bundle(paths,root/'combined',geometry=out)
-                    self.assertEqual(len(combined['datasets']),44)  # (and the trail tiles at zooms 12-14: the fixture's one path)
+                    self.assertEqual(len(combined['datasets']),45)  # (and the trail tiles at zooms 11-14: the fixture's one path, over 100 m)
                     self.assertEqual(combined['datasets']['geometry']['source'],source_info)
                     self.assertIs(combined['datasets']['geometry']['nearby_complete'],False)
                     self.assertFalse(any(f['path'].endswith('jsonl.gz') for f in combined['files']))
