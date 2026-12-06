@@ -121,6 +121,11 @@ def is_reedbed(tags):
     return tags.get('natural') == 'wetland' and tags.get('wetland') == 'reedbed'
 
 
+def is_thin_ice(tags):
+    """Thin ice mapped as a multipolygon (Polku #1348): the winter product keeps its rings, as its ways come whole."""
+    return tags.get('hazard') == 'thin_ice' and tags.get('type') == 'multipolygon'
+
+
 def is_point(tags):
     """Polku's points with icons of their own (Polku #1179, #1537): fire places, springs, cave entrances, bunkers, tar kilns,
     benches, picnic tables and saunas, and anything with a fire place (a shelter's card says it has one)."""
@@ -129,8 +134,8 @@ def is_point(tags):
             tags.get('military') == 'bunker' or tags.get('historic') == 'tar_kiln' or tags.get('fireplace') == 'yes')
 
 
-class ReedbedWays:
-    """Stops every other way before the area assembler: only reedbeds and their multipolygons' members are built."""
+class AreaWays:
+    """Stops every other way before the area assembler: only reedbeds, their multipolygons' members and thin ice's are built."""
     def __init__(self, members):
         self.members = members
         self.tagged = 0
@@ -199,12 +204,14 @@ class PlaceRelations(osmium.SimpleHandler):
         self.relations = {}
         self.inspection = {}
         self.reedbeds = 0
-        self.reedbed_members = set()
+        self.area_members = set()  # the member ways of reedbeds' and thin ice's multipolygons
 
     def relation(self, rel):
         if is_reedbed(rel.tags) and rel.tags.get('type') == 'multipolygon':
             self.reedbeds += 1
-            self.reedbed_members.update(m.ref for m in rel.members if m.type == 'w')
+            self.area_members.update(m.ref for m in rel.members if m.type == 'w')
+        if is_thin_ice(rel.tags):
+            self.area_members.update(m.ref for m in rel.members if m.type == 'w')
         if inspectable(rel.tags):
             self.inspection[rel.id] = dict(rel.tags)
         self.relations[rel.id] = (dict(rel.tags) if is_stay(rel.tags) else None,
@@ -445,7 +452,9 @@ class Stager(osmium.SimpleHandler):
         self.db.executemany('INSERT INTO members VALUES (?, ?, ?, ?)', members)
 
     def area(self, area):
-        if not is_reedbed(area.tags):
+        # (an area's tags are its relation's without `type`; a closed way of thin ice is in the winter product as a way)
+        thin, reed = not area.from_way() and area.tags.get('hazard') == 'thin_ice', is_reedbed(area.tags)
+        if not (thin or reed):
             return
         polygons = [[[[round(n.lon, 7), round(n.lat, 7)] for n in ring] for ring in (outer, *area.inner_rings(outer))]
                     for outer in area.outer_rings()]
@@ -454,10 +463,13 @@ class Stager(osmium.SimpleHandler):
             return
         (x0, y0), (x1, y1) = [[math.floor(v) for v in tile_point(lon, lat)] for lon, lat in
                               [(min(p[0] for p in points), max(p[1] for p in points)), (max(p[0] for p in points), min(p[1] for p in points))]]
-        self.reedbeds += 1
-        self.product(['wetlands'], {'type': 'way' if area.from_way() else 'relation', 'id': area.orig_id(),
-                                    'tags': {'wetland': 'reedbed'}, 'area': polygons},
-                     {(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)})
+        tiles = {(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)}
+        self.reedbeds += reed
+        # one feature for both products: a reedbed mapped as thin ice too is in each (a feature is stored once)
+        self.product(['winter'] * thin + ['wetlands'] * reed,
+                     {'type': 'way' if area.from_way() else 'relation', 'id': area.orig_id(),
+                      'tags': {**({'wetland': 'reedbed'} if reed else {}), **({'hazard': 'thin_ice'} if thin else {})},
+                      'area': polygons}, tiles)
 
     def finish_places(self):
         def bounds_of(kind, ref, stack):
@@ -528,10 +540,10 @@ def stage_source(source, db, index_path, nls=None):
     handler = Stager(db, places, nls)
     reeds = osmium.area.AreaManager()
     with osmium.io.Reader(str(source), osmium.osm.RELATION) as reader:
-        osmium.apply(reader, osmium.filter.TagFilter(('wetland', 'reedbed')), reeds.first_pass_handler())
+        osmium.apply(reader, osmium.filter.TagFilter(('wetland', 'reedbed'), ('hazard', 'thin_ice')), reeds.first_pass_handler())
     locations = osmium.NodeLocationsForWays(osmium.index.create_map(f'sparse_file_array,{index_path}'))
     locations.ignore_errors()
-    ways = ReedbedWays(places.reedbed_members)
+    ways = AreaWays(places.area_members)
     with osmium.io.Reader(str(source)) as reader:
         osmium.apply(reader, locations, handler, ways, reeds.second_pass_handler(handler))
     handler.finish_places()
