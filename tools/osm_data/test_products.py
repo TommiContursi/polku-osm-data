@@ -152,6 +152,22 @@ class ProductTests(unittest.TestCase):
         measured = json.loads((out / 'measurements.json').read_bytes())['products']['wetlands']
         self.assertEqual((measured['features'], measured['unassembled']), (2, 0))
 
+    def test_thin_ice_multipolygons_go_into_the_winter_product_as_their_rings(self):
+        # Polku #1348: a route through thin ice mapped as a relation warns as one through an area does
+        nodes = ''.join(f'<node id="{i}" lon="{lon}" lat="{lat}"/>' for i, lon, lat in [
+            (30, 0.01, -0.01), (31, 0.02, -0.01), (32, 0.02, -0.02), (33, 0.01, -0.02),
+            (34, 0.013, -0.013), (35, 0.017, -0.013), (36, 0.017, -0.017), (37, 0.013, -0.017)])
+        ring = lambda i, refs, tags='': f'<way id="{i}">' + ''.join(f'<nd ref="{r}"/>' for r in refs) + tags + '</way>'
+        ways = ring(41, [30, 31, 32]) + ring(42, [32, 33, 30]) + ring(43, [34, 35, 36, 37, 34])
+        rel = ('<relation id="300"><member type="way" ref="41" role="outer"/><member type="way" ref="42" role="outer"/>'
+               '<member type="way" ref="43" role="inner"/><tag k="type" v="multipolygon"/><tag k="hazard" v="thin_ice"/></relation>')
+        out, _ = self.build(OSM.replace('  <way id="10">', nodes + ways + '  <way id="10">').replace('</osm>', rel + '</osm>'))
+        els = {(e['type'], e['id']): e for e in self.tile(out, 'winter', 12)}
+        self.assertEqual(els['relation', 300]['tags'], {'hazard': 'thin_ice'})
+        area = els['relation', 300]['area']
+        self.assertEqual((len(area), len(area[0]), len(area[0][0]), len(area[0][1])), (1, 2, 5, 5))
+        self.assertFalse(Reader(MemorySource((out / 'wetlands.pmtiles').read_bytes())).get(12, 2048, 2048))  # not a reedbed
+
     def test_a_reedbed_goes_into_every_tile_its_bounds_touch(self):
         # 0.1° wide: three z12 tiles (about 0.088° each) along the equator's south side
         nodes = ''.join(f'<node id="{i}" lon="{lon}" lat="{lat}"/>' for i, lon, lat in [
