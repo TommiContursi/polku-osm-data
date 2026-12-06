@@ -160,13 +160,19 @@ class ProductTests(unittest.TestCase):
         ring = lambda i, refs, tags='': f'<way id="{i}">' + ''.join(f'<nd ref="{r}"/>' for r in refs) + tags + '</way>'
         ways = ring(41, [30, 31, 32]) + ring(42, [32, 33, 30]) + ring(43, [34, 35, 36, 37, 34])
         rel = ('<relation id="300"><member type="way" ref="41" role="outer"/><member type="way" ref="42" role="outer"/>'
-               '<member type="way" ref="43" role="inner"/><tag k="type" v="multipolygon"/><tag k="hazard" v="thin_ice"/></relation>')
+               '<member type="way" ref="43" role="inner"/><tag k="type" v="multipolygon"/><tag k="hazard" v="thin_ice"/></relation>'
+               # a reedbed that's thin ice too: in both products, and counted as a reedbed built
+               '<relation id="301"><member type="way" ref="41" role="outer"/><member type="way" ref="42" role="outer"/><tag k="type" v="multipolygon"/>'
+               '<tag k="hazard" v="thin_ice"/><tag k="natural" v="wetland"/><tag k="wetland" v="reedbed"/></relation>')
         out, _ = self.build(OSM.replace('  <way id="10">', nodes + ways + '  <way id="10">').replace('</osm>', rel + '</osm>'))
         els = {(e['type'], e['id']): e for e in self.tile(out, 'winter', 12)}
         self.assertEqual(els['relation', 300]['tags'], {'hazard': 'thin_ice'})
         area = els['relation', 300]['area']
         self.assertEqual((len(area), len(area[0]), len(area[0][0]), len(area[0][1])), (1, 2, 5, 5))
-        self.assertFalse(Reader(MemorySource((out / 'wetlands.pmtiles').read_bytes())).get(12, 2048, 2048))  # not a reedbed
+        self.assertIn(('relation', 301), els)
+        wet = {(e['type'], e['id']) for e in self.tile(out, 'wetlands', 12)}
+        self.assertEqual(wet, {('relation', 301)})  # 300 is no reedbed
+        self.assertEqual(json.loads((out / 'measurements.json').read_bytes())['products']['wetlands']['unassembled'], 0)
 
     def test_a_reedbed_goes_into_every_tile_its_bounds_touch(self):
         # 0.1° wide: three z12 tiles (about 0.088° each) along the equator's south side

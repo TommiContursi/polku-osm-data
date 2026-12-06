@@ -453,8 +453,8 @@ class Stager(osmium.SimpleHandler):
 
     def area(self, area):
         # (an area's tags are its relation's without `type`; a closed way of thin ice is in the winter product as a way)
-        thin = not area.from_way() and area.tags.get('hazard') == 'thin_ice'
-        if not (thin or is_reedbed(area.tags)):
+        thin, reed = not area.from_way() and area.tags.get('hazard') == 'thin_ice', is_reedbed(area.tags)
+        if not (thin or reed):
             return
         polygons = [[[[round(n.lon, 7), round(n.lat, 7)] for n in ring] for ring in (outer, *area.inner_rings(outer))]
                     for outer in area.outer_rings()]
@@ -464,12 +464,12 @@ class Stager(osmium.SimpleHandler):
         (x0, y0), (x1, y1) = [[math.floor(v) for v in tile_point(lon, lat)] for lon, lat in
                               [(min(p[0] for p in points), max(p[1] for p in points)), (max(p[0] for p in points), min(p[1] for p in points))]]
         tiles = {(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)}
-        if thin:
-            self.product(['winter'], {'type': 'relation', 'id': area.orig_id(), 'tags': {'hazard': 'thin_ice'}, 'area': polygons}, tiles)
-            return
-        self.reedbeds += 1
-        self.product(['wetlands'], {'type': 'way' if area.from_way() else 'relation', 'id': area.orig_id(),
-                                    'tags': {'wetland': 'reedbed'}, 'area': polygons}, tiles)
+        self.reedbeds += reed
+        # one feature for both products: a reedbed mapped as thin ice too is in each (a feature is stored once)
+        self.product(['winter'] * thin + ['wetlands'] * reed,
+                     {'type': 'way' if area.from_way() else 'relation', 'id': area.orig_id(),
+                      'tags': {**({'wetland': 'reedbed'} if reed else {}), **({'hazard': 'thin_ice'} if thin else {})},
+                      'area': polygons}, tiles)
 
     def finish_places(self):
         def bounds_of(kind, ref, stack):
