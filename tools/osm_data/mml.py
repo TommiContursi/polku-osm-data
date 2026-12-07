@@ -439,7 +439,7 @@ def point_live(ftp, url):
         'published_at': manifest['built_at'], 'previous_release': None})
     pointed = json.dumps(publish.current(manifest), sort_keys=True, separators=(',', ':')).encode()
     publish.replace_pointer(ftp, pointed)
-    publish.settle(url + '/current.json', pointed, 150)
+    publish.settle(url + '/current.json', pointed, publish.SETTLE)
 
 
 def upload(directory):

@@ -12,7 +12,7 @@ on:
       operation:
         description: Verify access, build, inspect or resume a verified build's upload, or check the live release
         type: choice
-        options: [verify-access, inspect-retention, test-host, build, geometry-candidate, upload-existing, inspect-existing, resume-existing, check]
+        options: [verify-access, inspect-retention, test-host, test-r2, build, geometry-candidate, upload-existing, inspect-existing, resume-existing, check]
         default: verify-access
       release:
         description: Source run ID to upload again, or to build optional geometry
@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: '3.14.3'
       - name: Install pinned data dependencies
-        run: python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/forest-requirements.txt
+        run: python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt -r tools/osm_data/forest-requirements.txt
       - name: BRouter 1.7.10's own release, pinned, for the routing mirror's check
         run: |
           curl --fail --location --retry 3 --retry-all-errors --retry-delay 30 --max-time 300 -o brouter.zip https://github.com/abrensch/brouter/releases/download/v1.7.10/brouter-1.7.10.zip
@@ -93,10 +93,10 @@ jobs:
         run: python tools/osm_data/publish.py "$OSM_OPERATION"
 
   test-host:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'test-host'
+    if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'test-host' || inputs.operation == 'test-r2')
     runs-on: ubuntu-24.04
-    # (up to 2 x 150 s for how long a written or removed file keeps its old public answer)
-    timeout-minutes: 10
+    # (up to 2 x 240 s for how long a written or removed file keeps its old public answer)
+    timeout-minutes: 15
     environment: osm-data-production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -105,16 +105,22 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.3'
-      - name: Install pinned SFTP dependency
-        run: python -m pip install --require-hashes -r tools/osm_data/sftp-requirements.txt
-      - name: Check disposable SFTP transfer, overwrite, rename and public HTTP
+      - name: Install pinned SFTP and R2 dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
+      - name: Check disposable transfer, overwrite, rename and public HTTP
         env:
           OSM_FTP_HOST: ${{ secrets.OSM_FTP_HOST }}
           OSM_FTP_USER: ${{ secrets.OSM_FTP_USER }}
           OSM_FTP_PASSWORD: ${{ secrets.OSM_FTP_PASSWORD }}
           OSM_SFTP_HOST_KEY_SHA256: ${{ secrets.OSM_SFTP_HOST_KEY_SHA256 }}
           OSM_FTP_ROOT: ${{ vars.OSM_FTP_ROOT }}
-          OSM_PUBLIC_URL: ${{ vars.OSM_PUBLIC_URL }}
+          # R2 when this is R2_PUBLIC_URL; test-r2 without that variable has no address, and fails
+          OSM_PUBLIC_URL: ${{ inputs.operation == 'test-host' && vars.OSM_PUBLIC_URL || vars.R2_PUBLIC_URL }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: python tools/osm_data/publish.py test-host
 
   snapshot:
@@ -355,7 +361,7 @@ jobs:
           sudo install "$RUNNER_TEMP/tippecanoe/tippecanoe" "$RUNNER_TEMP/tippecanoe/tippecanoe-decode" /usr/local/bin/
       - name: Build dependencies and checks
         run: |
-          python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/forest-requirements.txt
+          python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt -r tools/osm_data/forest-requirements.txt
           python -m unittest discover -s tools/osm_data -p 'test_*.py' -v
       - name: Take the country the snapshot job fetched
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53

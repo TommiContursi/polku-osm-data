@@ -1,0 +1,144 @@
+"""Cloudflare R2 with SFTPFiles' methods (publish.py), so that the publisher's steps are the same on either host."""
+
+from contextlib import contextmanager
+import posixpath
+
+from tools.osm_data import maintenance
+
+TYPES = {'.json': 'application/json', '.txt': 'text/plain'}
+
+
+def headers(key):
+    """An object's headers by its name, as hosting.htaccess gives them: R2 keeps them with the object."""
+    return {'ContentType': TYPES.get(posixpath.splitext(key)[1], 'application/octet-stream'),
+            'CacheControl': 'public, max-age=0, s-maxage=60' if posixpath.basename(key) == 'current.json'
+            else 'public, max-age=31536000, immutable'}
+
+
+@contextmanager
+def plain_errors(path):
+    """boto3's errors as the ones the publisher expects of SFTP: a missing file, a dropped connection (also when R2 is
+    too busy), or an OSError. Without botocore's own text, which can name the account."""
+    from botocore import exceptions
+    try:
+        yield
+    except exceptions.ClientError as error:
+        status = error.response['ResponseMetadata']['HTTPStatusCode']
+        kind = FileNotFoundError if status == 404 else ConnectionError if status == 429 or status >= 500 else OSError
+        raise kind(f"R2 answered {status} ({error.response['Error'].get('Code')}): {path}") from None
+    except (exceptions.HTTPClientError, exceptions.ConnectionError, exceptions.IncompleteReadError) as error:
+        raise ConnectionError(f'R2 connection failed ({type(error).__name__}): {path}') from None
+
+
+class R2Files:
+    """A bucket has keys, not folders: a path is its key, and a folder is there while a key is under it."""
+    def __init__(self, client, bucket, path='/', made=None):
+        self.client, self.bucket, self.path = client, bucket, path
+        self.made = set() if made is None else made  # folders made on this connection, though nothing is in them yet
+
+    def key(self, path):
+        return posixpath.normpath(posixpath.join(self.path, path)).lstrip('/')
+
+    def cwd(self, path):
+        self.path = '/' + self.key(path)
+
+    def pages(self, path, **options):
+        key = self.key(path)
+        prefix = key and key + '/'
+        with plain_errors(path):
+            for page in self.client.get_paginator('list_objects_v2').paginate(Bucket=self.bucket, Prefix=prefix, **options):
+                yield len(prefix), page
+
+    def attributes(self, path='.'):
+        """{name: (kind, size)} for a folder."""
+        result = {}
+        for start, page in self.pages(path, Delimiter='/'):
+            result |= {entry['Key'][start:]: ('file', entry['Size']) for entry in page.get('Contents', [])}
+            result |= {entry['Prefix'][start:-1]: ('directory', 0) for entry in page.get('CommonPrefixes', [])}
+        return result
+
+    def nlst(self, path='.'):
+        return list(self.attributes(path))
+
+    def mkd(self, path):
+        self.made.add(self.key(path))
+
+    def rmd(self, path):
+        self.made.discard(self.key(path))
+
+    def size(self, path):
+        with plain_errors(path):
+            return self.client.head_object(Bucket=self.bucket, Key=self.key(path))['ContentLength']
+
+    def kind(self, path):
+        try:
+            self.size(path)
+            return 'file'
+        except FileNotFoundError:
+            if self.key(path) in self.made or any(page.get('Contents') for _, page in self.pages(path, PaginationConfig={'PageSize': 1})):
+                return 'directory'
+            raise
+
+    def remove(self, path):
+        with plain_errors(path):
+            self.client.delete_object(Bucket=self.bucket, Key=self.key(path))
+
+    def storbinary(self, command, body, rest=None):
+        path = command.removeprefix('STOR ')
+        if rest is not None:
+            body.seek(0)  # R2 has no partial objects to go on from
+        print(f'Upload {path}', flush=True)
+        with plain_errors(path):
+            self.client.upload_fileobj(body, self.bucket, self.key(path), ExtraArgs=headers(self.key(path)))
+
+    def retrbinary(self, command, callback):
+        path = command.removeprefix('RETR ')
+        with plain_errors(path):
+            for chunk in self.client.get_object(Bucket=self.bucket, Key=self.key(path))['Body'].iter_chunks(1024 * 1024):
+                callback(chunk)
+
+    def copy(self, old, new):
+        with plain_errors(old):
+            self.client.copy_object(Bucket=self.bucket, Key=self.key(new), MetadataDirective='REPLACE',
+                                    CopySource={'Bucket': self.bucket, 'Key': self.key(old)}, **headers(self.key(new)))
+
+    def rename(self, old, new):
+        """Copied with the new name's headers, then deleted. A folder: every file is copied before any is deleted. Its
+        manifest is copied last, so a release with one is whole; its upload record is copied first and deleted last, so
+        retention can remove what a stopped move leaves in either place."""
+        try:
+            self.copy(old, new)
+        except FileNotFoundError:
+            names = sorted(self.nlst(old), key=lambda name: (name == 'manifest.json', name != maintenance.UPLOAD))
+            if not names:
+                raise
+            for name in names:
+                self.copy(f'{old}/{name}', f'{new}/{name}')
+            for name in reversed(names):
+                self.remove(f'{old}/{name}')
+        else:
+            self.remove(old)
+
+    replace = rename
+
+    def channel(self):
+        """For at_once(): a boto3 client is safe to share between threads, so only the folder is its own."""
+        return R2Files(self.client, self.bucket, self.path, self.made)
+
+    def close_channel(self):
+        pass
+
+    def closed(self):
+        return False  # each request stands alone, and a lost one is a ConnectionError
+
+    def close(self):
+        self.client.close()
+
+
+def connect(host, key_id, secret, bucket):
+    import boto3  # only where R2 is used: the other jobs install SFTP's packages alone
+    from botocore.config import Config
+    # Checksums only where S3 needs them: the publisher reads every file back and hashes it
+    config = Config(request_checksum_calculation='when_required', response_checksum_validation='when_required')
+    return R2Files(boto3.client('s3', endpoint_url='https://' + host, region_name='auto', aws_access_key_id=key_id,
+                                aws_secret_access_key=secret, config=config), bucket)

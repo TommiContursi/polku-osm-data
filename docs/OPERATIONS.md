@@ -149,7 +149,7 @@ credentials apart:
    live), every file at its size (in the release's folder or in `files/`) and nothing else in
    the folder, a release built after the live one, and that live geometry isn't dropped. It
    checks the public Range reads again, writes a pending receipt naming the true predecessor,
-   renames a temporary pointer over `current.json`, reads it back (again for up to 150 s while
+   renames a temporary pointer over `current.json`, reads it back (again for up to 240 s while
    the host answers as before), checks the release over HTTPS, and restores the predecessor if
    that fails. The predecessor is saved for rollback. A rerun after promotion only finishes the
    receipt.
@@ -240,8 +240,12 @@ also covers `candidates/current.json`.
 **test-host** writes tiny files into a unique `host-test-*` folder and checks upload, readback,
 renames, public Range, CORS and caching, and the retention rules, then removes the folder. It also
 says how long a file asked for while missing keeps answering 404 after it is written, and how long a
-removed file keeps answering (`seconds_until_public`): a pointer is read again for up to 150 s
+removed file keeps answering (`seconds_until_public`): a pointer is read again for up to 240 s
 (`publish.settle`) before it counts as wrong.
+**test-r2** does the same on Cloudflare R2. The publisher writes there (`r2.py`) when `OSM_PUBLIC_URL`
+is the same as `R2_PUBLIC_URL`; no other job sets that yet. It reads the variables `R2_PUBLIC_URL` and
+`R2_BUCKET` and the secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. R2 needs no
+`.htaccess`: each object is stored with its own headers.
 **verify-access** checks the login, listing and the public pointer without writing.
 
 The jobs that use the host read the `osm-data-production` environment, limited to `main`, by the

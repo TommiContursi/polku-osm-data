@@ -264,7 +264,7 @@ def mirror(jar, initial=False, now=None, source=None, brouter=None):
               'changes': 0, 'unmade': []}
     with tempfile.TemporaryDirectory() as tmp, routing_host() as (ftp, url):
         work = Path(tmp)
-        require('.htaccess' in maintenance.children(ftp), 'polku-routing has no .htaccess: run install-hosting first')
+        require(publish.on_r2() or '.htaccess' in maintenance.children(ftp), 'polku-routing has no .htaccess: run install-hosting first')
         base = pointed(ftp, 'candidates/current.json')
         require(base or initial, 'No candidate to update: the first download is the initial operation')
         brouter = brouter or BRouter(jar, work)
@@ -362,7 +362,7 @@ def mirror(jar, initial=False, now=None, source=None, brouter=None):
         if 'candidates' not in maintenance.children(ftp):
             ftp.mkd('candidates')
         publish.replace_pointer(ftp, raw, 'candidates/current.json')
-        require(publish.get(url + '/candidates/current.json') == raw, 'Public candidate pointer differs')
+        publish.settle(url + '/candidates/current.json', raw, publish.SETTLE)
         live = pointed(ftp, 'current.json')
         for folder in maintenance.children(ftp, 'releases'):
             if folder not in {release, live and live['release']}:
