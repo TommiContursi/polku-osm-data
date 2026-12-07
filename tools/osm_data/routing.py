@@ -8,6 +8,7 @@ also has the mirror's change file from the previous release's square: brouter.de
 and then checks by applying it."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -245,7 +246,8 @@ def probe(url, manifest, raw):
     file starts with the index of the square it makes."""
     require(publish.get(f"{url}/releases/{manifest['release']}/manifest.json", immutable=True) == raw,
             'Public routing manifest differs')
-    for square in manifest['squares']:
+
+    def one(square):
         head = publish.get(f"{url}/{publish.place(manifest['release'], square)}", (0, 200, square['bytes']), True)
         ends = [value & 0xffffffffffff for value in struct.unpack('>25q', head)]
         require(200 <= ends[0] and ends == sorted(ends) and ends[24] + 112 <= square['bytes'],
@@ -253,6 +255,9 @@ def probe(url, manifest, raw):
         if change := square.get('change'):
             require(publish.get(f"{url}/{publish.place(manifest['release'], change)}", (0, 200, change['bytes']), True) == head,
                     'Public change file differs from its square: ' + square['path'])
+
+    with ThreadPoolExecutor(4) as pool:  # each read is a connection of its own: one at a time, 1,727 took about 10 minutes
+        list(pool.map(one, manifest['squares']))
 
 
 def mirror(jar, initial=False, now=None, source=None, brouter=None):
@@ -401,7 +406,8 @@ def check(url, now=None):
         for square in manifest['squares']:
             age = now - when(square['created'])
             require(age <= (FRESH if square['bytes'] >= SMALL else OLDEST), f"{name}: {square['path']} is {age.days} days old")
-        probe(url, manifest, raw)
+        if manifest['release'] not in checked:  # once promoted, the candidate is the live release
+            probe(url, manifest, raw)
         checked.append(manifest['release'])
     return checked
 

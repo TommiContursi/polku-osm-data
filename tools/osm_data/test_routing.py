@@ -10,6 +10,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -325,6 +326,24 @@ class RoutingTests(unittest.TestCase):
         self.host.files[path] = bytes(200) + self.host.files[path][200:]
         with self.assertRaisesRegex(ValueError, 'no valid index: E20_N60.rd5'):
             routing.check(PUBLIC, T0 + timedelta(days=1))
+
+    def test_the_daily_check_reads_a_live_candidate_once_and_4_files_at_a_time(self):
+        self.host.publish_square('E30_N60.rd5', square(4, T0))
+        self.run_mirror(initial=True)
+        found = routing.candidate()
+        with tempfile.TemporaryDirectory() as tmp:
+            routing.promote(found['release'], found['sha256'], Path(tmp))
+        reads, together = [], Barrier(4, timeout=10)  # breaks unless the 4 squares are read at the same time
+
+        def get(url, byte_range=None, immutable=False):
+            if byte_range:
+                reads.append(url)
+                together.wait()
+            return publish_get(url, byte_range, immutable)
+        publish_get = publish.get
+        with patch.object(publish, 'get', get):
+            self.assertEqual(routing.check(PUBLIC, T0 + timedelta(days=1)), [found['release']] * 2)
+        self.assertEqual(len(reads), 4, 'the live release is the candidate: its squares are read once')
 
     def test_the_daily_check_reads_each_change_file_by_range(self):
         self.run_mirror(initial=True)
