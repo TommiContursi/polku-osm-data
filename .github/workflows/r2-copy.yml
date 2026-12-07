@@ -1,0 +1,52 @@
+name: Polku copy to R2
+run-name: Copy to R2 / ${{ inputs.product }}
+
+# Copies a product's folder from the SFTP host to R2, by hand. A stopped copy is run again and goes on.
+on:
+  workflow_dispatch:
+    inputs:
+      product:
+        description: Start it only when no run of the product is running or waiting; a newer run cancels a waiting one
+        type: choice
+        options: [osm, routing, mml, terrain, search, digiroad, lipas, forest]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  # The product's own group, so none of its updates runs at the same time
+  group: ${{ inputs.product }}-data
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    environment: osm-data-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned SFTP and R2 dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
+      - name: Copy what R2 lacks, then the pointers
+        env:
+          PRODUCT: ${{ inputs.product }}
+          OSM_ALLOW_PUBLISH: 'true'
+          OSM_FTP_HOST: ${{ secrets.OSM_FTP_HOST }}
+          OSM_FTP_USER: ${{ secrets.OSM_FTP_USER }}
+          OSM_FTP_PASSWORD: ${{ secrets.OSM_FTP_PASSWORD }}
+          OSM_SFTP_HOST_KEY_SHA256: ${{ secrets.OSM_SFTP_HOST_KEY_SHA256 }}
+          OSM_FTP_ROOT: ${{ vars.OSM_FTP_ROOT }}
+          OSM_PUBLIC_URL: ${{ vars.OSM_PUBLIC_URL }}
+          R2_PRODUCTS: ${{ vars.R2_PRODUCTS }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python tools/osm_data/copy_to_r2.py "polku-$PRODUCT"

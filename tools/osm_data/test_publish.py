@@ -189,7 +189,7 @@ class Host:
             def retrbinary(self, cmd, callback, *args, **kwargs):
                 name = self.abs(cmd.removeprefix('RETR '))
                 if name not in host.files:
-                    raise ftplib.error_perm('550 missing')
+                    raise FileNotFoundError('550 missing')  # the kind paramiko raises
                 callback(host.files[name])
             def replace(self, old, new):
                 if (new.endswith('/pointer.json') or new.startswith('maintenance/') or new == 'candidates/current.json'
