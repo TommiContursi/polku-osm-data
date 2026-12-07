@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Guarded pinned-host-key SFTP upload of candidates and their promotion; no hosting configuration is uploaded.
+"""Guarded upload of candidates and their promotion, over SFTP with a pinned host key or to R2 (r2.py); no hosting
+configuration is uploaded.
 
 This repository uploads a verified candidate and names it in candidates/current.json. Polku's own weekly job runs
 the app's checks against it and runs `promote` (and `health.py`) from Polku's checkout with Polku's credentials."""
@@ -31,7 +32,7 @@ import uuid
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.osm_data import maintenance
+from tools.osm_data import maintenance, r2
 
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,120}\Z')
 BLOCK = 4096
@@ -40,7 +41,7 @@ SHARED = 'files'  # every release's files, named by their SHA-256, shared by the
 SHARED_NAME = re.compile(r'[a-f0-9]{64}(\.[A-Za-z0-9]{1,16})?\Z')
 CELLS = 'pmtiles-json-cells'  # a dataset whose url is the index of its cells, not one archive
 INDEX = '.cells.json'  # an archive's index takes its name, with this suffix for .pmtiles
-SETTLE = 150  # seconds a public pointer may keep its last answer (settle)
+SETTLE = 240  # seconds a public pointer may keep its last answer (settle): on R2 a 404 stays for 3 minutes
 SEARCH = 'search-gzt'  # a dataset whose url is a search index's root, which names its groups' indexes and their files
 # SFTP channels at once on the one connection, gently on the host, for a release's many small files: each costs round
 # trips, not bandwidth
@@ -225,7 +226,7 @@ def at_once(ftp, items, work):
 
         def give_up(error):
             if not failed.is_set():
-                print(f'An SFTP channel failed ({type(error).__name__}); the rest go one at a time', flush=True)
+                print(f'A channel failed ({type(error).__name__}); the rest go one at a time', flush=True)
             failed.set()
         try:
             for _ in range(min(CHANNELS, len(items))):
@@ -264,7 +265,21 @@ def shared_manifest(manifest):
     return result
 
 
+def on_r2():
+    """The public address is R2's, so the files go there rather than over SFTP."""
+    url = os.environ.get('OSM_PUBLIC_URL', '').rstrip('/')
+    return url != '' and url == os.environ.get('R2_PUBLIC_URL', '').rstrip('/')
+
+
 def settings():
+    """The host, the login's two parts, polku-osm's folder, its public URL, and the pinned host key or R2's bucket."""
+    if on_r2():
+        values = [os.environ.get('R2_' + key, '') for key in ('ACCOUNT_ID', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY', 'PUBLIC_URL', 'BUCKET')]
+        account, user, password, url, bucket = values
+        require(all(values), 'Missing R2 publication settings')
+        require(re.fullmatch('[a-f0-9]{32}', account), 'Invalid R2 account ID')
+        product_url(public_url(url), 'polku-osm')  # (its path is the bucket's)
+        return account + '.r2.cloudflarestorage.com', user, password, '/polku-osm', public_url(url), bucket
     values = [os.environ.get('OSM_' + key, '') for key in ('FTP_HOST', 'FTP_USER', 'FTP_PASSWORD', 'FTP_ROOT', 'PUBLIC_URL', 'SFTP_HOST_KEY_SHA256')]
     host, user, password, root, url, fingerprint = values
     require(all(values), 'Missing SFTP publication settings, including OSM_SFTP_HOST_KEY_SHA256')
@@ -395,10 +410,10 @@ def open_sftp(host, user, password, expected_fingerprint):
 
 @contextmanager
 def connection(config):
-    host, user, password, root, _, fingerprint = config
+    host, user, password, root, _, key_or_bucket = config
     remote = None
     try:
-        remote = open_sftp(host, user, password, fingerprint)
+        remote = (r2.connect if on_r2() else open_sftp)(host, user, password, key_or_bucket)
         remote.cwd(root)
         yield remote
     except Exception as error:
@@ -493,7 +508,8 @@ def in_place(ftp, base, manifest, raw):
 
 def get(url, byte_range=None, immutable=False, encoding='gzip, br'):
     # The host can reject Python's default user agent, though browser requests succeed.
-    headers = {'Origin': 'https://polkumap.com', 'Accept-Encoding': encoding,
+    # JSON may come gzipped, as Cloudflare sends it; a Range must be the file's own bytes.
+    headers = {'Origin': 'https://polkumap.com', 'Accept-Encoding': encoding if byte_range else 'gzip',
                'User-Agent': 'Mozilla/5.0'}
     if byte_range:
         start, end, size = byte_range
@@ -501,7 +517,8 @@ def get(url, byte_range=None, immutable=False, encoding='gzip, br'):
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
         h = response.headers
         require(h.get('Access-Control-Allow-Origin') == '*', 'Public response needs wildcard CORS')
-        require(not h.get('Content-Encoding'), 'Public data must not use HTTP Content-Encoding')
+        packed = h.get('Content-Encoding')
+        require(not packed or packed == 'gzip' and not byte_range, 'Public data must not use this HTTP Content-Encoding')
         if urlsplit(url).path.endswith('/current.json'):
             directives = {value.strip().lower() for value in h.get('Cache-Control', '').split(',')}
             require('immutable' not in directives and directives & {'no-cache', 'no-store', 'max-age=0'},
@@ -520,7 +537,7 @@ def get(url, byte_range=None, immutable=False, encoding='gzip, br'):
             require(len(body) == end - start, 'Range body length differs')
         else:
             require(response.status == 200 and mime == 'application/json', 'Invalid manifest HTTP response')
-            body = response.read(MAX_JSON + 1)
+            body = (gzip.GzipFile(fileobj=response) if packed else response).read(MAX_JSON + 1)
             require(len(body) <= MAX_JSON, 'Manifest exceeds size limit')
         return body
 
@@ -645,12 +662,13 @@ def recovery_countries(repository, run, jobs, artifacts):
 
 
 def recovery_candidates(ftp, release):
+    """The release's stages, and its folder: on R2 once it's whole, as R2 moves a folder file by file, its manifest last."""
     names = {posixpath.basename(p) for p in ftp.nlst()}
     stages = sorted(p for p in names if re.fullmatch(r'\.upload-' + re.escape(release) + r'-[a-f0-9]{32}', p))
     final = f'releases/{release}'
     if 'releases' in names:
         require(ftp.kind('releases') == 'directory', 'Releases needs a real directory')
-        if release in {posixpath.basename(p) for p in ftp.nlst('releases')}:
+        if release in maintenance.children(ftp, 'releases') and (not on_r2() or 'manifest.json' in maintenance.children(ftp, final)):
             stages.append(final)
     return stages
 
@@ -731,14 +749,15 @@ def resume_upload(ftp, base, directory, manifest, raw, send):
 
 
 def into_folder(ftp, url, folder):
-    """Into a product's folder beside polku-osm, once its hosting is in; its public URL. Without folder, polku-osm."""
+    """Into a product's folder beside polku-osm, once its hosting is in; its public URL. Without folder, polku-osm. R2
+    needs no hosting: each object has its own headers, and a folder comes with its first file."""
     if not folder:
         return url
     url = product_url(url, folder)
     ftp.cwd('..')
-    require(folder in maintenance.children(ftp), f'{folder} is missing: run install-hosting first')
+    require(on_r2() or folder in maintenance.children(ftp), f'{folder} is missing: run install-hosting first')
     ftp.cwd(folder)
-    require('.htaccess' in maintenance.children(ftp), f'{folder} has no .htaccess: run install-hosting first')
+    require(on_r2() or '.htaccess' in maintenance.children(ftp), f'{folder} has no .htaccess: run install-hosting first')
     return url
 
 
@@ -870,7 +889,7 @@ def upload_once(directory, raw, manifest, resume, folder, budget, again):
         else:
             if 'releases' not in {posixpath.basename(p) for p in ftp.nlst()}:
                 ftp.mkd('releases')
-            require(release not in {posixpath.basename(p) for p in ftp.nlst('releases')}, 'Immutable release already exists')
+            require(final not in recovery_candidates(ftp, release), 'Immutable release already exists')
             stage = f'.upload-{release}-{uuid.uuid4().hex}'
             ftp.mkd(stage)
             maintenance.mark_upload(ftp, stage, manifest, raw)
@@ -898,9 +917,13 @@ def upload_once(directory, raw, manifest, resume, folder, budget, again):
             print(f'Move verified {staged} to {where}', flush=True)
             try:
                 channel.rename(staged, where)
-            except CHANNEL_ERRORS:
+            except CHANNEL_ERRORS as error:
                 # sent again after a channel failed once its rename had gone through: it's there, at its size
-                require(channel.size(where) == entry['bytes'], 'Shared file differs: ' + where)
+                try:
+                    size = channel.size(where)
+                except FileNotFoundError:
+                    raise error from None  # it isn't: what stopped the rename counts, such as a dropped connection
+                require(size == entry['bytes'], 'Shared file differs: ' + where)
                 channel.remove(staged)
         # a search index's files, as the release folder holds them
         here = [(where, entry, partial((directory / entry['path']).open, 'rb'))
@@ -941,7 +964,7 @@ def upload_once(directory, raw, manifest, resume, folder, budget, again):
         if 'candidates' not in maintenance.children(ftp):
             ftp.mkd('candidates')
         replace_pointer(ftp, raw, 'candidates/current.json')
-        require(get(url + '/candidates/current.json') == raw, 'Public candidate pointer differs')
+        settle(url + '/candidates/current.json', raw, SETTLE)
         if previous is not None:
             print(json.dumps(maintenance.prune(ftp, apply=True, incoming=manifest, incoming_files=naming, budget=budget,
                                                product=product), sort_keys=True), flush=True)
@@ -1092,19 +1115,23 @@ def test_host():
             sample = get(config[-2] + '/' + active + '/sample.pmtiles',
                          (0, 10, len(body)), immutable=True)
             require(sample == body[:10], 'Public HTTP Range bytes differ from SFTP upload')
-            # A name asked for while missing, then written, then removed: how long each answer lasts publicly
-            fresh = config[-2] + '/' + active + '/fresh.json'
-            settle(fresh, None, 0)
-            ftp.storbinary('STOR ' + active + '/fresh.json', io.BytesIO(replacement))
-            written = settle(fresh, replacement, SETTLE)
-            ftp.remove(active + '/fresh.json')
-            removed = settle(fresh, None, SETTLE)
+            if on_r2():  # a file large enough to go in parts
+                large = bytes(9 * 1024 * 1024)
+                ftp.storbinary('STOR ' + active + '/large.pmtiles', io.BytesIO(large))
+                verify_file(ftp, active + '/large.pmtiles', {'bytes': len(large), 'sha256': hashlib.sha256(large).hexdigest()})
+            # A pointer asked for while missing, then written, then removed: how long each answer lasts publicly
+            pointer = active + '/current.json'
+            settle(config[-2] + '/' + pointer, None, 0)
+            replace_pointer(ftp, replacement, pointer)
+            written = settle(config[-2] + '/' + pointer, replacement, SETTLE)
+            ftp.remove(pointer)
+            removed = settle(config[-2] + '/' + pointer, None, SETTLE)
             ftp.cwd(active)
             try:
                 retention = maintenance.test_retention(ftp)
             finally:
                 ftp.cwd('..')
-            return {'sftp_write_and_rename': True, 'posix_overwrite': True, 'http_range_cors_and_cache': True,
+            return {'write_and_rename': True, 'overwrite': True, 'http_range_cors_and_cache': True,
                     'seconds_until_public': {'written_after_404': round(written, 1), 'removed': round(removed, 1)},
                     'test_cleanup': 'complete', 'retention': retention}
         finally:

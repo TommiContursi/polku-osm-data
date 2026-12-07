@@ -79,17 +79,18 @@ a PR in Polku's reader with new fixtures. The fixtures in `tools/fixtures/` are 
 
 ```sh
 python3.14 -m venv .venv
-.venv/bin/pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt
+.venv/bin/pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
 .venv/bin/python -m unittest discover -s tools/osm_data -p 'test_*.py'
 ```
 
-The `.txt` files lock every package by hash, since the SFTP jobs hold the host's password. They
+The `.txt` files lock every package by hash, since the jobs that use a host hold its login. They
 are made from the `.in` files, taking only releases at least two weeks old:
 
 ```sh
 cd tools/osm_data
 uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header requirements.in -o requirements.txt
 uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header sftp-requirements.in -o sftp-requirements.txt
+uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header r2-requirements.in -o r2-requirements.txt
 ```
 
 Building, the host's configuration, recovery and retention are in

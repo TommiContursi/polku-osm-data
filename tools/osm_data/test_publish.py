@@ -893,6 +893,12 @@ class PublishTests(unittest.TestCase):
         with patch.dict('os.environ', {'OSM_ALLOW_PUBLISH': ''}), self.assertRaisesRegex(ValueError, 'approved'):
             publish.promote_candidate('new-release', sha256, self.release_dir)
 
+    def test_a_release_folder_without_its_manifest_stops_the_upload_before_it_sends_anything(self):
+        self.host.dirs.add(ROOT + '/releases/new-release')  # as a retention stopped partway can leave it
+        with self.assertRaisesRegex(RuntimeError, 'Immutable release already exists'):
+            publish.upload(self.release_dir)
+        self.assertEqual(self.host.uploads, [])
+
     def test_publication_cannot_remove_live_geometry(self):
         geometry = {**self.old['datasets']['ways'], 'url': 'geometry.pmtiles'}
         self.old['datasets']['geometry'] = geometry
@@ -1076,8 +1082,8 @@ class PublishTests(unittest.TestCase):
         original_files, original_dirs = dict(self.host.files), set(self.host.dirs)
         with patch.dict('os.environ', {'OSM_ALLOW_PUBLISH': ''}):
             result = publish.test_host()
-        self.assertTrue(result['sftp_write_and_rename'])
-        self.assertTrue(result['posix_overwrite'])
+        self.assertTrue(result['write_and_rename'])
+        self.assertTrue(result['overwrite'])
         self.assertTrue(result['http_range_cors_and_cache'])
         self.assertEqual(result['seconds_until_public'], {'written_after_404': 0, 'removed': 0})
         self.assertEqual(result['retention']['deleted_entries'], 3, 'a release, staging and a shared file')
