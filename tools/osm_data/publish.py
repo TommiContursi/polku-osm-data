@@ -59,7 +59,7 @@ DROPS = (EOFError, SSHException, ConnectionError, TimeoutError)
 
 
 class Dropped(RuntimeError):
-    """The SSH connection dropped part of the way; what was verified and moved stays."""
+    """The connection to the host dropped part of the way; what was verified and moved stays."""
 
 
 def require(ok, message):
@@ -274,7 +274,9 @@ def on_r2():
 def settings(to_r2=None):
     """The host, the login's two parts, polku-osm's folder, its public URL, and the pinned host key or R2's bucket. The
     public address says which host, unless to_r2 does (copy_to_r2.py uses both)."""
-    if on_r2() if to_r2 is None else to_r2:
+    if to_r2 is None:
+        to_r2 = on_r2()
+    if to_r2:
         values = [os.environ.get('R2_' + key, '') for key in ('ACCOUNT_ID', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY', 'PUBLIC_URL', 'BUCKET')]
         account, user, password, url, bucket = values
         require(all(values), 'Missing R2 publication settings')
@@ -808,7 +810,7 @@ def restore(directory, expected_current, folder):
 
 
 def reconnecting(once):
-    """once(attempt) until it ends without a dropped connection, with a longer pause after each."""
+    """once(attempt) until it ends without a dropped connection, with a longer pause after each; RECONNECTS times at most."""
     for attempt in range(RECONNECTS + 1):
         try:
             return once(attempt)
@@ -1173,7 +1175,7 @@ def verify_access():
         response = error
     with response:
         # A login whose root folder is the OSM directory can't list the website around it
-        return {'sftp_read_access': True, 'lists_above_root': above, 'public_status': response.status,
+        return {'read_access': True, 'lists_above_root': above, 'public_status': response.status,
                 'public_cors': response.headers.get('Access-Control-Allow-Origin') == '*'}
 
 
@@ -1223,7 +1225,7 @@ def main():
             print(json.dumps(test_host(), sort_keys=True))
         elif args.command == 'verify-access':
             print(json.dumps(verify_access(), sort_keys=True))
-            print('Only pinned-host-key SFTP read access checked; no files written or publication verified.')
+            print('Only read access checked; no files written or publication verified.')
             return
         else:
             check(args.url)

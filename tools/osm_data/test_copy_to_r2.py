@@ -146,6 +146,36 @@ class CopyTests(unittest.TestCase):
         copy_to_r2.copy(FOLDER)
         self.assertEqual(self.here(), whole)
 
+    def test_a_damaged_manifest_without_a_receipt_never_replaces_r2s(self):
+        """A candidate has no receipt yet, and routing has none at all: the pointer says what the manifest is."""
+        self.release('first-release', 20)
+        self.release('second-release', 27, b'changed', promoted=False)
+        self.host.publish_square('E20_N60.rd5', square(1, T0))
+        self.host.publish_square('E25_N70.rd5', square(2, T0, size=1000))
+        routing.mirror(None, True, T0, routing.Source(lambda _: None), fake_brouter)
+        site = f'{SITE}/polku-routing/'
+        self.host.files[site + 'current.json'] = self.host.files[site + 'candidates/current.json']
+        for folder in (FOLDER, 'polku-routing'):
+            copy_to_r2.copy(folder)
+            before = self.here(folder)
+            path = f"releases/{json.loads(before['candidates/current.json'])['release']}/manifest.json"
+            for copied in (True, False):
+                with self.subTest(folder=folder, copied=copied):
+                    if not copied:
+                        del self.bucket.objects[f'{folder}/{path}']
+                        before = self.here(folder)
+                    self.host.files[f'{SITE}/{folder}/{path}'] = self.there(folder)['candidates/current.json'] + b' '
+                    with self.assertRaisesRegex(RuntimeError, 'Damaged on the host: candidates/current.json'):
+                        copy_to_r2.copy(folder)
+                    self.assertEqual(self.here(folder), before)
+
+    def test_a_pointer_the_host_lacks_is_named(self):
+        self.release('first-release', 20)
+        del self.host.files[f'{SITE}/{FOLDER}/candidates/current.json']
+        with self.assertRaisesRegex(RuntimeError, 'The host has no candidates/current.json'):
+            copy_to_r2.copy(FOLDER)
+        self.assertEqual(self.here(), {})
+
     def test_a_copy_stopped_after_any_request_leaves_whole_releases_and_the_next_run_finishes(self):
         self.tiles = dict(list(self.tiles.items())[:8])
         self.release('first-release', 20)
@@ -298,6 +328,7 @@ class CopyTests(unittest.TestCase):
         self.release('first-release', 20)
         self.host.connections = 0
         for env, folder, message in [({'R2_PRODUCTS': '["lipas", "terrain"]'}, FOLDER, 'already on R2'),
+                                     ({'R2_PRODUCTS': '["Terrain"]'}, FOLDER, 'already on R2'),  # (GitHub's contains() ignores case)
                                      ({}, 'polku-basemap', 'No such product'), ({'OSM_ALLOW_PUBLISH': ''}, FOLDER, 'approved')]:
             with self.subTest(folder=folder, env=env), patch.dict('os.environ', env), self.assertRaisesRegex(ValueError, message):
                 copy_to_r2.copy(folder)

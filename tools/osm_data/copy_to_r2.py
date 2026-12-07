@@ -26,7 +26,10 @@ BATCH = 256  # files a set of channels copies: after a channel's error only the 
 
 def state(source):
     """The host's pointers, and {path: bytes} of its other files."""
-    return {path: publish.retrieve(source, path) for path in POINTERS}, listing(source)
+    pointers = {path: read(source, path) for path in POINTERS}
+    for path, raw in pointers.items():
+        require(raw is not None, 'The host has no ' + path)
+    return pointers, listing(source)
 
 
 def listing(files):
@@ -55,7 +58,7 @@ def read(files, path):
         return None
 
 
-def send_missing(source, target, folder, there):
+def send_missing(source, target, folder, pointers, there):
     """Every file of the host's listing that R2 lacks, each checked by its SHA-256 before it's sent, so whatever R2 holds
     is whole. Returns the paths R2 then has from the host: a release's files that no manifest names aren't copied."""
     paths = [path for path in there if RECORD.fullmatch(path)]
@@ -71,6 +74,13 @@ def send_missing(source, target, folder, there):
             manifest, entries = named_files(folder, raw)
             own = {publish.place(manifest['release'], f): f['sha256'] for f in entries if 'url' not in f}
             digests |= {place: digest for place, digest in own.items() if place in there}
+    # A candidate has no receipt yet, and routing has none: its pointer says what the manifest is
+    for pointer, raw in pointers.items():
+        named = json.loads(raw)
+        manifest = records.get(f"releases/{named['release']}/manifest.json")
+        whole = folder == 'polku-routing' or pointer != 'current.json'  # the pointer is the manifest's own bytes
+        require(manifest is None or (manifest == raw if whole else publish.current(json.loads(manifest)) == named),
+                f"Damaged on the host: {pointer} differs from {named['release']}'s manifest")
 
     def send(channel, path):
         sha = hashlib.sha256()
@@ -87,7 +97,7 @@ def send_missing(source, target, folder, there):
     print(f'Send {len(missing)} of {len(digests)} files, {sum(there[path] for path in missing)} bytes; R2 holds the rest', flush=True)
     for start in range(0, len(missing), BATCH):
         publish.at_once(source, missing[start:start + BATCH], send)
-    # The releases' before the publication records, and each release's manifest last
+    # The releases' records, each one's manifest last, then those in maintenance/
     for path in sorted(records, key=lambda path: (path.startswith('maintenance/'), path)):
         if read(target, path) != records[path]:
             target.storbinary('STOR ' + path, io.BytesIO(records[path]))
@@ -95,16 +105,10 @@ def send_missing(source, target, folder, there):
 
 
 def require_whole(target, folder, pointer, raw, held):
-    """The pointer's release is on R2 as the pointer says, with every file it names, its indexes' too."""
-    named = json.loads(raw)
-    path = f"releases/{named['release']}/manifest.json"
+    """The pointer's release is on R2 with every file it names, its indexes' too."""
+    path = f"releases/{json.loads(raw)['release']}/manifest.json"
     require(path in held, f'{pointer} needs {path}, which the host or R2 lacks')
-    body = publish.retrieve(target, path)
-    manifest, entries = named_files(folder, body)
-    if folder == 'polku-routing' or pointer != 'current.json':
-        require(body == raw, f'{pointer} differs from its release')
-    else:
-        require(publish.current(manifest) == named, f'{pointer} differs from its release')
+    manifest, entries = named_files(folder, publish.retrieve(target, path))
     # (the indexes are read once they're found to be there)
     for entry in chain(entries, () if folder == 'polku-routing' else publish.hosted_named(target, manifest)):
         path = publish.place(manifest['release'], entry)
@@ -116,11 +120,11 @@ def copy_once(folder):
     with publish.connection(publish.settings(True)) as target, publish.connection(publish.settings(False)) as source:
         for files in (target, source):
             files.cwd('../' + folder)
-        now, before = state(source), None
-        while now != before:  # a promotion can switch the pointer meanwhile: Polku's jobs don't wait for this one
-            copied = send_missing(source, target, folder, now[1])
-            before, now = now, state(source)
-        pointers, have = now[0], listing(target)
+        found, before = state(source), None
+        while found != before:  # a promotion can switch the pointer meanwhile: Polku's jobs don't wait for this one
+            copied = send_missing(source, target, folder, *found)
+            before, found = found, state(source)
+        pointers, have = found[0], listing(target)
         held = {path: size for path, size in have.items() if path in copied}
         for path, raw in pointers.items():
             require_whole(target, folder, path, raw, held)
@@ -141,8 +145,8 @@ def copy(folder):
     require(os.environ.get('OSM_ALLOW_PUBLISH') == 'true', 'Publication requires approved OSM_ALLOW_PUBLISH=true')
     product = folder.removeprefix('polku-')
     require(product in PRODUCTS and folder != product, 'No such product folder: ' + folder)
-    # Its updates go to R2 then, and the SFTP host's older pointer would replace theirs
-    require(product not in json.loads(os.environ.get('R2_PRODUCTS') or '[]'), f'{product} is already on R2 (R2_PRODUCTS)')
+    # Its updates go to R2 then, and the SFTP host's older pointer would replace theirs. (GitHub's contains() ignores case)
+    require(product not in json.loads((os.environ.get('R2_PRODUCTS') or '[]').lower()), f'{product} is already on R2 (R2_PRODUCTS)')
     publish.reconnecting(lambda attempt: copy_once(folder))
 
 

@@ -254,12 +254,16 @@ secret names in `.github/workflows/`. `OSM_PUBLIC_URL` and `OSM_UPLOAD_ENABLED` 
 variables, since job conditions read them; `OSM_UPLOAD_ENABLED` set to `true` makes every
 successful build upload. The host's login and host key are documented in Polku's repository.
 
+The host sees which release and roughly which area a browser reads, through its byte
+ranges; keep its access logs as short as its operation allows.
+
 ### R2
 
 **Which products are on R2:** the repository variable `R2_PRODUCTS`, a JSON list such as `["digiroad","lipas"]`, of
 `osm`, `routing`, `mml`, `terrain`, `search`, `digiroad`, `lipas` and `forest`. Every step that reads or writes a
 product's copy then uses `R2_PUBLIC_URL`; `nls-surface.yml` reads the NLS copy, so it follows `mml`. Without the
-variable, all of them use the SFTP host. A product listed while `R2_PUBLIC_URL` isn't set has no address, and its jobs
+variable, all of them use the SFTP host. `R2_PUBLIC_URL` must be a repository variable too: jobs outside the
+`osm-data-production` environment read it. A product listed while `R2_PUBLIC_URL` isn't set has no address, and its jobs
 fail rather than use the other host. The base map and every **install-hosting** stay on the SFTP host, so
 `OSM_PUBLIC_URL` stays set; the daily checks' conditions read it too.
 
@@ -270,16 +274,15 @@ fail rather than use the other host. The base map and every **install-hosting** 
 - A run lasts up to 350 minutes. One that stops or runs out of time is started again and goes on. A later run sends only
   what's new, so it's also how R2 catches up after an update.
 - Each file is read whole and checked by its SHA-256 (its name, or its release's manifest) before it's sent, so a file R2
-  holds at its size isn't sent again. A damaged file stops the run before the pointers. Manifests and the records in
-  `maintenance/` are compared by their bytes.
+  holds at its size isn't sent again. A manifest is checked by its record in `maintenance/` and the pointer that names it.
+  A damaged file stops the run before the pointers. Manifests and the records in `maintenance/` are compared by their
+  bytes.
 - If a promotion changes the host meanwhile, it goes round again. Each pointer is written last, and only once R2 has
   every file its release names.
 - What the host no longer holds, such as a release its retention removed, is then removed from R2 too: R2 ends with the
-  host's own files. Staging folders and `.htaccess` aren't copied.
+  host's own files. Staging folders and `.htaccess` aren't copied. A run stopped while it writes a pointer can leave a
+  small `current.*.tmp` behind.
 - It refuses a product that `R2_PRODUCTS` lists: R2 has the newer release then.
-
-The host sees which release and roughly which area a browser reads, through its byte
-ranges; keep its access logs as short as its operation allows.
 
 ## Routing data
 

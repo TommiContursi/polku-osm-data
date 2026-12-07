@@ -52,7 +52,7 @@ def address(step, variables, operation=None):
     """The step's OSM_PUBLIC_URL as GitHub evaluates it with these repository variables."""
     expression = step.split('OSM_PUBLIC_URL: ${{', 1)[1].split('}}', 1)[0].replace('&&', 'and').replace('||', 'or')
     return eval(expression.strip(), {'inputs': SimpleNamespace(operation=operation), 'vars': Variables(variables),
-                                     'fromJSON': json.loads, 'contains': lambda values, value: value in values})
+                                     'fromJSON': json.loads, 'contains': lambda values, value: value.lower() in [v.lower() for v in values]})
 
 
 class Raw(io.BytesIO):
