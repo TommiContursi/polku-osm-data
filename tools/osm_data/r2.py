@@ -5,6 +5,7 @@ import posixpath
 
 from tools.osm_data import maintenance
 
+COPY_PART = 512 * 1024**2  # a file of 8 parts (4 GiB) or more is copied in parts: one request copies at most 5 GB
 TYPES = {'.json': 'application/json', '.txt': 'text/plain'}
 
 
@@ -98,9 +99,11 @@ class R2Files:
                 callback(chunk)
 
     def copy(self, old, new):
+        from boto3.s3.transfer import TransferConfig
         with plain_errors(old):
-            self.client.copy_object(Bucket=self.bucket, Key=self.key(new), MetadataDirective='REPLACE',
-                                    CopySource={'Bucket': self.bucket, 'Key': self.key(old)}, **headers(self.key(new)))
+            self.client.copy({'Bucket': self.bucket, 'Key': self.key(old)}, self.bucket, self.key(new),
+                             ExtraArgs={'MetadataDirective': 'REPLACE'} | headers(self.key(new)),
+                             Config=TransferConfig(multipart_threshold=8 * COPY_PART, multipart_chunksize=COPY_PART))
 
     def rename(self, old, new):
         """Copied with the new name's headers, then deleted. A folder: every file is copied before any is deleted. Its

@@ -45,6 +45,7 @@ class Bucket:
     def __init__(self):
         self.objects, self.parts, self.edge = {}, {}, {}
         self.clock = self.requests = 0
+        self.largest_copy = 5 * 1024**3
         self.lock = threading.Lock()
         self.stop_after = None  # the run stops once this many requests have been answered
         self.answers = []  # statuses that answer the next requests instead
@@ -99,6 +100,11 @@ class Bucket:
 
     def put(self, key, query, headers, body):
         body = body.read() if hasattr(body, 'read') else body or b''
+        if 'uploadId' in query and 'x-amz-copy-source' in headers:
+            start, end = map(int, headers['x-amz-copy-source-range'].removeprefix('bytes=').split('-'))
+            source = self.objects[unquote(headers['x-amz-copy-source']).removeprefix('bucket/')][0]
+            self.parts[query['uploadId']][int(query['partNumber'])] = source[start:end + 1]
+            return 200, {}, b'<CopyPartResult><ETag>"part"</ETag></CopyPartResult>'
         if 'uploadId' in query:
             self.parts[query['uploadId']][int(query['partNumber'])] = body
             return 200, {'ETag': '"part"'}, b''
@@ -108,6 +114,8 @@ class Bucket:
             if source not in self.objects:
                 return self.error(404, 'NoSuchKey')
             body, old = self.objects[source]
+            if len(body) > self.largest_copy:
+                return self.error(400, 'EntityTooLarge')
             self.objects[key] = body, kept if headers.get('x-amz-metadata-directive') == 'REPLACE' else old
             return 200, {}, b'<CopyObjectResult><ETag>"copy"</ETag></CopyObjectResult>'
         self.objects[key] = body, kept
@@ -281,7 +289,7 @@ class R2Tests(unittest.TestCase):
 
     def test_a_folder_stopped_on_its_way_has_its_upload_record_and_its_manifest_only_once_it_is_whole(self):
         names = {'LICENSE.txt', '_upload.json', 'manifest.json', 'ways.pmtiles'}
-        for stop in range(11):
+        for stop in range(16):
             bucket = Bucket()
             self.use(bucket)
             for name in names:
@@ -343,6 +351,12 @@ class R2Tests(unittest.TestCase):
         self.assertIn('The connection dropped (R2 answered 503', said.getvalue())
         self.assertIn('polku-osm/candidates/current.json', self.bucket.objects)
 
+    def test_an_upload_r2_keeps_refusing_is_a_dropped_connection_whole_or_in_parts(self):
+        for size in (10, 20_000_000):
+            with self.subTest(size=size), self.refuse('put', lambda key, headers: True), patch('time.sleep'), \
+                    self.assertRaisesRegex(publish.Dropped, 'R2 answered 503'), publish.connection(publish.settings()) as files:
+                files.storbinary('STOR files/x.rd5', io.BytesIO(bytes(size)))
+
     def test_a_switched_pointer_counts_though_its_temporary_file_stays(self):
         with self.refuse('delete', lambda key, headers: key.endswith('.tmp') and '/current.' in key), patch('time.sleep'):
             self.promote(self.build('first-release', self.tiles))
@@ -378,6 +392,15 @@ class R2Tests(unittest.TestCase):
             files.storbinary('STOR files/x.rd5', body, rest=5000)
         self.assertEqual(self.bucket.objects['polku-osm/files/x.rd5'],
                          (data, {'Cache-Control': IMMUTABLE, 'Content-Type': 'application/octet-stream'}))
+
+    def test_a_file_too_large_for_one_copy_is_moved_in_parts_with_its_headers(self):
+        data = bytes(range(256)) * 170_000  # 43.5 MB, with 5 MiB for 512 and 40 MiB for 4 GiB
+        self.bucket.largest_copy = 41 * 1024**2
+        self.store('polku-osm/.upload-x/a.pmtiles', data)
+        with patch.object(r2, 'COPY_PART', 5 * 1024**2), publish.connection(publish.settings()) as files:
+            files.rename('.upload-x/a.pmtiles', 'files/a.pmtiles')
+        self.assertEqual(self.bucket.objects, {'polku-osm/files/a.pmtiles': (
+            data, {'Cache-Control': IMMUTABLE, 'Content-Type': 'application/octet-stream'})})
 
     def test_r2_is_used_only_when_the_public_address_is_its_own_and_every_setting_is_there(self):
         for name in ('R2_ACCOUNT_ID', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'):
