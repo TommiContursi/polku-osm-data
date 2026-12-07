@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Guarded pinned-host-key SFTP upload of candidates and their promotion; no hosting configuration is uploaded.
+"""Guarded upload of candidates and their promotion, over SFTP with a pinned host key or to R2 (r2.py); no hosting
+configuration is uploaded.
 
 This repository uploads a verified candidate and names it in candidates/current.json. Polku's own weekly job runs
 the app's checks against it and runs `promote` (and `health.py`) from Polku's checkout with Polku's credentials."""
@@ -225,7 +226,7 @@ def at_once(ftp, items, work):
 
         def give_up(error):
             if not failed.is_set():
-                print(f'An SFTP channel failed ({type(error).__name__}); the rest go one at a time', flush=True)
+                print(f'A channel failed ({type(error).__name__}); the rest go one at a time', flush=True)
             failed.set()
         try:
             for _ in range(min(CHANNELS, len(items))):
@@ -409,10 +410,10 @@ def open_sftp(host, user, password, expected_fingerprint):
 
 @contextmanager
 def connection(config):
-    host, user, password, root, _, pin = config
+    host, user, password, root, _, key_or_bucket = config
     remote = None
     try:
-        remote = (r2.connect if on_r2() else open_sftp)(host, user, password, pin)
+        remote = (r2.connect if on_r2() else open_sftp)(host, user, password, key_or_bucket)
         remote.cwd(root)
         yield remote
     except Exception as error:
@@ -661,13 +662,13 @@ def recovery_countries(repository, run, jobs, artifacts):
 
 
 def recovery_candidates(ftp, release):
-    """The release's stages, and its folder once it's whole: R2 moves a folder file by file, its manifest last."""
+    """The release's stages, and its folder: on R2 once it's whole, as R2 moves a folder file by file, its manifest last."""
     names = {posixpath.basename(p) for p in ftp.nlst()}
     stages = sorted(p for p in names if re.fullmatch(r'\.upload-' + re.escape(release) + r'-[a-f0-9]{32}', p))
     final = f'releases/{release}'
     if 'releases' in names:
         require(ftp.kind('releases') == 'directory', 'Releases needs a real directory')
-        if release in maintenance.children(ftp, 'releases') and 'manifest.json' in maintenance.children(ftp, final):
+        if release in maintenance.children(ftp, 'releases') and (not on_r2() or 'manifest.json' in maintenance.children(ftp, final)):
             stages.append(final)
     return stages
 
@@ -916,9 +917,13 @@ def upload_once(directory, raw, manifest, resume, folder, budget, again):
             print(f'Move verified {staged} to {where}', flush=True)
             try:
                 channel.rename(staged, where)
-            except CHANNEL_ERRORS:
+            except CHANNEL_ERRORS as error:
                 # sent again after a channel failed once its rename had gone through: it's there, at its size
-                require(channel.size(where) == entry['bytes'], 'Shared file differs: ' + where)
+                try:
+                    size = channel.size(where)
+                except FileNotFoundError:
+                    raise error from None  # it isn't: what stopped the rename counts, such as a dropped connection
+                require(size == entry['bytes'], 'Shared file differs: ' + where)
                 channel.remove(staged)
         # a search index's files, as the release folder holds them
         here = [(where, entry, partial((directory / entry['path']).open, 'rb'))
@@ -1126,7 +1131,7 @@ def test_host():
                 retention = maintenance.test_retention(ftp)
             finally:
                 ftp.cwd('..')
-            return {'sftp_write_and_rename': True, 'posix_overwrite': True, 'http_range_cors_and_cache': True,
+            return {'write_and_rename': True, 'overwrite': True, 'http_range_cors_and_cache': True,
                     'seconds_until_public': {'written_after_404': round(written, 1), 'removed': round(removed, 1)},
                     'test_cleanup': 'complete', 'retention': retention}
         finally:

@@ -329,6 +329,26 @@ class R2Tests(unittest.TestCase):
             files.storbinary('STOR x.json', io.BytesIO(b'{}'))
         self.assertEqual(self.bucket.objects['polku-osm/x.json'][0], b'{}')
 
+    def refuse(self, method, refused):
+        """R2 answers 503 to each such request that refused(key, headers) picks, and answers the rest."""
+        real = getattr(self.bucket, method)
+        return patch.object(self.bucket, method, lambda key, query, headers, body: self.bucket.error(503, 'ServiceUnavailable')
+                            if refused(key, headers) else real(key, query, headers, body))
+
+    def test_a_move_r2_keeps_refusing_is_a_drop_too(self):
+        refusals = iter([True] * 25)
+        with self.refuse('put', lambda key, headers: '/files/' in key and key.endswith('.pmtiles') and next(refusals, False)), \
+                patch('time.sleep'), redirect_stdout(io.StringIO()) as said:
+            publish.upload(self.build('first-release', self.tiles))
+        self.assertIn('The connection dropped (R2 answered 503', said.getvalue())
+        self.assertIn('polku-osm/candidates/current.json', self.bucket.objects)
+
+    def test_a_switched_pointer_counts_though_its_temporary_file_stays(self):
+        with self.refuse('delete', lambda key, headers: key.endswith('.tmp') and '/current.' in key), patch('time.sleep'):
+            self.promote(self.build('first-release', self.tiles))
+        self.assertEqual(json.loads(self.bucket.objects['polku-osm/current.json'][0])['release'], 'first-release')
+        self.assertIn('polku-osm/maintenance/r-first-release.json', self.bucket.objects, 'the promotion went on to its end')
+
     def test_an_error_is_not_retried_as_a_drop_and_names_no_key_or_account(self):
         for answer in (403, EndpointConnectionError(endpoint_url='https://' + 'ab' * 16 + '.r2.cloudflarestorage.com/bucket')):
             def s3(request, **kwargs):
@@ -369,13 +389,14 @@ class R2Tests(unittest.TestCase):
             with self.subTest(other=other), patch.dict('os.environ', other), self.assertRaisesRegex(ValueError, 'Missing SFTP'):
                 publish.settings()
 
-    def test_the_workflows_test_r2_never_falls_back_to_the_other_host(self):
+    def test_the_workflows_host_tests_never_fall_back_to_the_other_host(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/osm-data.yml').read_text()
         job = workflow.split('\n  test-host:\n', 1)[1].split('\n  snapshot:', 1)[0]
         expression = job.split('OSM_PUBLIC_URL: ${{', 1)[1].split('}}', 1)[0].replace('&&', 'and').replace('||', 'or')
-        for operation, r2_url, expected in [('test-host', PUBLIC, sftp.PUBLIC), ('test-r2', PUBLIC, PUBLIC), ('test-r2', '', '')]:
-            self.assertEqual(eval(expression, {'inputs': SimpleNamespace(operation=operation), 'vars': SimpleNamespace(
-                OSM_PUBLIC_URL=sftp.PUBLIC, R2_PUBLIC_URL=r2_url)}), expected, (operation, r2_url))
+        for addresses in ({'OSM_PUBLIC_URL': sftp.PUBLIC, 'R2_PUBLIC_URL': PUBLIC}, {'OSM_PUBLIC_URL': sftp.PUBLIC, 'R2_PUBLIC_URL': ''},
+                          {'OSM_PUBLIC_URL': '', 'R2_PUBLIC_URL': PUBLIC}):
+            for operation, name in [('test-host', 'OSM_PUBLIC_URL'), ('test-r2', 'R2_PUBLIC_URL')]:
+                self.assertEqual(eval(expression, {'inputs': SimpleNamespace(operation=operation), 'vars': addresses}), addresses[name])
 
     def test_the_sftp_jobs_run_without_boto3(self):
         code = ("import sys; sys.modules['boto3'] = sys.modules['botocore'] = None\n"

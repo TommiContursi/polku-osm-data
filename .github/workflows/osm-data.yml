@@ -114,8 +114,8 @@ jobs:
           OSM_FTP_PASSWORD: ${{ secrets.OSM_FTP_PASSWORD }}
           OSM_SFTP_HOST_KEY_SHA256: ${{ secrets.OSM_SFTP_HOST_KEY_SHA256 }}
           OSM_FTP_ROOT: ${{ vars.OSM_FTP_ROOT }}
-          # R2 when this is R2_PUBLIC_URL; test-r2 without that variable has no address, and fails
-          OSM_PUBLIC_URL: ${{ inputs.operation == 'test-host' && vars.OSM_PUBLIC_URL || vars.R2_PUBLIC_URL }}
+          # Only the operation's own variable: without it there is no address, and the check fails
+          OSM_PUBLIC_URL: ${{ vars[inputs.operation == 'test-r2' && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
           R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

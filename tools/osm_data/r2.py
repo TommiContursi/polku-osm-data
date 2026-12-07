@@ -9,7 +9,7 @@ TYPES = {'.json': 'application/json', '.txt': 'text/plain'}
 
 
 def headers(key):
-    """An object's headers by its name, as hosting.htaccess gives them: R2 keeps them with the object."""
+    """An object's type and caching by its name, which R2 keeps with it. A pointer stays at the edge for a minute."""
     return {'ContentType': TYPES.get(posixpath.splitext(key)[1], 'application/octet-stream'),
             'CacheControl': 'public, max-age=0, s-maxage=60' if posixpath.basename(key) == 'current.json'
             else 'public, max-age=31536000, immutable'}
@@ -119,7 +119,13 @@ class R2Files:
         else:
             self.remove(old)
 
-    replace = rename
+    def replace(self, old, new):
+        """A pointer is switched once it's copied, so a temporary file that can't be deleted doesn't stop the run."""
+        self.copy(old, new)
+        try:
+            self.remove(old)
+        except OSError as error:
+            print(f'Left {old} behind: {error}', flush=True)
 
     def channel(self):
         """For at_once(): a boto3 client is safe to share between threads, so only the folder is its own."""

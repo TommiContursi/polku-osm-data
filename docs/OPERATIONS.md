@@ -90,8 +90,8 @@ With `OSM_UPLOAD_ENABLED=true`, a successful weekly or manual build uploads its 
    renamed to `releases/<release>/`.
 3. The public manifest and bytes at each archive's start, middle and end (and 2 and 4 GiB
    offsets where they exist) are read over HTTPS, with and without browser-like
-   `Accept-Encoding`: 206, `Content-Range`, length, CORS, MIME and immutable caching, no HTTP
-   compression.
+   `Accept-Encoding`: 206, `Content-Range`, length, CORS, MIME and immutable caching, and no HTTP
+   compression of a Range. The manifest may come gzipped.
 4. `candidates/current.json` is replaced, atomically, with the release's manifest. The live
    `current.json` is not touched, and the ownership record stays until promotion.
 
@@ -245,7 +245,8 @@ removed file keeps answering (`seconds_until_public`): a pointer is read again f
 **test-r2** does the same on Cloudflare R2. The publisher writes there (`r2.py`) when `OSM_PUBLIC_URL`
 is the same as `R2_PUBLIC_URL`; no other job sets that yet. It reads the variables `R2_PUBLIC_URL` and
 `R2_BUCKET` and the secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. R2 needs no
-`.htaccess`: each object is stored with its own headers.
+`.htaccess`: each object is stored with its type and caching, and CORS, with the same exposed headers, is
+the bucket's own setting.
 **verify-access** checks the login, listing and the public pointer without writing.
 
 The jobs that use the host read the `osm-data-production` environment, limited to `main`, by the
