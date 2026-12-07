@@ -189,7 +189,7 @@ class Host:
             def retrbinary(self, cmd, callback, *args, **kwargs):
                 name = self.abs(cmd.removeprefix('RETR '))
                 if name not in host.files:
-                    raise ftplib.error_perm('550 missing')
+                    raise FileNotFoundError('550 missing')  # the kind paramiko raises
                 callback(host.files[name])
             def replace(self, old, new):
                 if (new.endswith('/pointer.json') or new.startswith('maintenance/') or new == 'candidates/current.json'
@@ -1272,7 +1272,7 @@ class PublishTests(unittest.TestCase):
         files, dirs = dict(self.host.files), set(self.host.dirs)
         with patch.dict('os.environ', {'OSM_ALLOW_PUBLISH': ''}):
             result = publish.verify_access()
-        self.assertTrue(result['sftp_read_access'])
+        self.assertTrue(result['read_access'])
         self.assertTrue(result['lists_above_root'], 'the fake host lets the login list its parent')
         self.assertEqual(result['public_status'], 200)
         self.assertEqual((self.host.files, self.host.dirs), (files, dirs))
@@ -1284,7 +1284,7 @@ class PublishTests(unittest.TestCase):
         files = dict(self.host.files)
         with patch.object(publish.urllib.request, 'urlopen', forbidden):
             result = publish.verify_access()
-        self.assertTrue(result['sftp_read_access'])
+        self.assertTrue(result['read_access'])
         self.assertEqual(result['public_status'], 403)
         self.assertFalse(result['public_cors'])
         self.assertEqual(self.host.files, files)

@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,27 @@ ENV = {'OSM_PUBLIC_URL': PUBLIC, 'R2_PUBLIC_URL': PUBLIC, 'R2_ACCOUNT_ID': 'ab' 
 CONNECT = r2.connect
 POINTER = 'public, max-age=0, s-maxage=60'
 IMMUTABLE = 'public, max-age=31536000, immutable'
+WORKFLOWS = Path(__file__).resolve().parents[2] / '.github/workflows'
+# The product whose copy each workflow writes or reads, as R2_PRODUCTS names it; the base map's has none
+PRODUCTS = {'osm-data': 'osm', 'routing-data': 'routing', 'search-data': 'search', 'terrain-data': 'terrain', 'mml-data': 'mml',
+            'nls-surface': 'mml', 'digiroad-data': 'digiroad', 'lipas-data': 'lipas', 'forest-data': 'forest'}
+
+
+def steps(workflow):
+    """(its job, the step) for each step of a workflow, as text."""
+    jobs = (WORKFLOWS / f'{workflow}.yml').read_text().split('\njobs:\n', 1)[1]
+    return [(job, step) for job in re.split(r'\n(?=  [a-z0-9-]+:\n)', jobs) for step in job.split('\n      - ')[1:]]
+
+
+class Variables(dict):
+    __getattr__ = dict.get
+
+
+def address(step, variables, operation=None):
+    """The step's OSM_PUBLIC_URL as GitHub evaluates it with these repository variables."""
+    expression = step.split('OSM_PUBLIC_URL: ${{', 1)[1].split('}}', 1)[0].replace('&&', 'and').replace('||', 'or')
+    return eval(expression.strip(), {'inputs': SimpleNamespace(operation=operation), 'vars': Variables(variables),
+                                     'fromJSON': json.loads, 'contains': lambda values, value: value.lower() in [v.lower() for v in values]})
 
 
 class Raw(io.BytesIO):
@@ -413,13 +435,42 @@ class R2Tests(unittest.TestCase):
                 publish.settings()
 
     def test_the_workflows_host_tests_never_fall_back_to_the_other_host(self):
-        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/osm-data.yml').read_text()
-        job = workflow.split('\n  test-host:\n', 1)[1].split('\n  snapshot:', 1)[0]
-        expression = job.split('OSM_PUBLIC_URL: ${{', 1)[1].split('}}', 1)[0].replace('&&', 'and').replace('||', 'or')
+        step, = (step for _, step in steps('osm-data') if 'publish.py test-host' in step)
         for addresses in ({'OSM_PUBLIC_URL': sftp.PUBLIC, 'R2_PUBLIC_URL': PUBLIC}, {'OSM_PUBLIC_URL': sftp.PUBLIC, 'R2_PUBLIC_URL': ''},
                           {'OSM_PUBLIC_URL': '', 'R2_PUBLIC_URL': PUBLIC}):
             for operation, name in [('test-host', 'OSM_PUBLIC_URL'), ('test-r2', 'R2_PUBLIC_URL')]:
-                self.assertEqual(eval(expression, {'inputs': SimpleNamespace(operation=operation), 'vars': addresses}), addresses[name])
+                self.assertEqual(address(step, addresses, operation), addresses[name])
+
+    def test_each_workflow_uses_r2_only_once_r2_products_names_its_product(self):
+        """Without the variable every step has the SFTP host's address, as before R2. With a product named, its own steps
+        and those that read its copy have R2's, or none where R2_PUBLIC_URL isn't set: never the other host's."""
+        everything = json.dumps([*PRODUCTS.values(), 'basemap'])
+        for workflow in [path.stem for path in WORKFLOWS.glob('*.yml')]:
+            product = PRODUCTS.get(workflow)
+            self.assertEqual(sum('OSM_PUBLIC_URL:' in step for _, step in steps(workflow)),
+                             (WORKFLOWS / f'{workflow}.yml').read_text().count('OSM_PUBLIC_URL:'), 'no job or workflow sets one for its steps')
+            for job, step in steps(workflow):
+                if 'OSM_PUBLIC_URL:' not in step or 'publish.py test-host' in step:
+                    continue
+                stays = product is None or 'install-hosting' in step
+                for listed, r2_url, expected in [
+                        (None, PUBLIC, sftp.PUBLIC), ('', PUBLIC, sftp.PUBLIC), ('[]', PUBLIC, sftp.PUBLIC), (None, '', sftp.PUBLIC),
+                        (json.dumps([name for name in PRODUCTS.values() if name != product]), PUBLIC, sftp.PUBLIC),
+                        (json.dumps([product]), PUBLIC, sftp.PUBLIC if stays else PUBLIC),
+                        (everything, PUBLIC, sftp.PUBLIC if stays else PUBLIC), (everything, '', sftp.PUBLIC if stays else '')]:
+                    with self.subTest(workflow=workflow, step=step.split('\n')[0], listed=listed, r2=r2_url):
+                        variables = {'OSM_PUBLIC_URL': sftp.PUBLIC, 'R2_PUBLIC_URL': r2_url, 'R2_PRODUCTS': listed}
+                        self.assertEqual(address(step, variables), expected)
+                if stays and workflow != 'r2-copy':
+                    self.assertNotIn('R2_', step)
+                    continue
+                with self.subTest(workflow=workflow, step=step.split('\n')[0]):
+                    self.assertIn('R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}', step)
+                    login = 'OSM_FTP_PASSWORD' in step
+                    for line in ('R2_BUCKET: ${{ vars.R2_BUCKET }}', *('%s: ${{ secrets.%s }}' % (name, name) for name in (
+                            'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'))):
+                        self.assertEqual(line in step, login, line)
+                    self.assertTrue(not login or 'r2-requirements.txt' in job, 'a job that can write to R2 has boto3')
 
     def test_the_sftp_jobs_run_without_boto3(self):
         code = ("import sys; sys.modules['boto3'] = sys.modules['botocore'] = None\n"

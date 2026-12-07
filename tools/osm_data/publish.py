@@ -59,7 +59,7 @@ DROPS = (EOFError, SSHException, ConnectionError, TimeoutError)
 
 
 class Dropped(RuntimeError):
-    """The SSH connection dropped part of the way; what was verified and moved stays."""
+    """The connection to the host dropped part of the way; what was verified and moved stays."""
 
 
 def require(ok, message):
@@ -271,15 +271,18 @@ def on_r2():
     return url != '' and url == os.environ.get('R2_PUBLIC_URL', '').rstrip('/')
 
 
-def settings():
-    """The host, the login's two parts, polku-osm's folder, its public URL, and the pinned host key or R2's bucket."""
-    if on_r2():
+def settings(to_r2=None):
+    """The host, the login's two parts, polku-osm's folder, its public URL, and the pinned host key or R2's bucket. The
+    public address says which host, unless to_r2 does (copy_to_r2.py uses both)."""
+    if to_r2 is None:
+        to_r2 = on_r2()
+    if to_r2:
         values = [os.environ.get('R2_' + key, '') for key in ('ACCOUNT_ID', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY', 'PUBLIC_URL', 'BUCKET')]
         account, user, password, url, bucket = values
         require(all(values), 'Missing R2 publication settings')
         require(re.fullmatch('[a-f0-9]{32}', account), 'Invalid R2 account ID')
         product_url(public_url(url), 'polku-osm')  # (its path is the bucket's)
-        return account + '.r2.cloudflarestorage.com', user, password, '/polku-osm', public_url(url), bucket
+        return account + r2.HOST, user, password, '/polku-osm', public_url(url), bucket
     values = [os.environ.get('OSM_' + key, '') for key in ('FTP_HOST', 'FTP_USER', 'FTP_PASSWORD', 'FTP_ROOT', 'PUBLIC_URL', 'SFTP_HOST_KEY_SHA256')]
     host, user, password, root, url, fingerprint = values
     require(all(values), 'Missing SFTP publication settings, including OSM_SFTP_HOST_KEY_SHA256')
@@ -413,12 +416,12 @@ def connection(config):
     host, user, password, root, _, key_or_bucket = config
     remote = None
     try:
-        remote = (r2.connect if on_r2() else open_sftp)(host, user, password, key_or_bucket)
+        remote = (r2.connect if host.endswith(r2.HOST) else open_sftp)(host, user, password, key_or_bucket)
         remote.cwd(root)
         yield remote
     except Exception as error:
         message = str(error).replace(password, '[redacted]').replace(user, '[redacted]')
-        gone = isinstance(error, DROPS) or remote is not None and isinstance(error, CHANNEL_ERRORS) and remote.closed()
+        gone = isinstance(error, (*DROPS, Dropped)) or remote is not None and isinstance(error, CHANNEL_ERRORS) and remote.closed()
         if gone and not isinstance(error, AuthenticationException):  # (a refused login is never tried again)
             raise Dropped(message) from None
         raise RuntimeError(message) from None
@@ -806,6 +809,19 @@ def restore(directory, expected_current, folder):
     rollback(saved[0], expected_current, folder=folder)
 
 
+def reconnecting(once):
+    """once(attempt) until it ends without a dropped connection, with a longer pause after each; RECONNECTS times at most."""
+    for attempt in range(RECONNECTS + 1):
+        try:
+            return once(attempt)
+        except Dropped as error:
+            if attempt == RECONNECTS:
+                raise
+            pause = min(30 * 2 ** attempt, 300)
+            print(f'The connection dropped ({error}); reconnecting in {pause} s', flush=True)
+            time.sleep(pause)
+
+
 def upload(directory, resume=False, folder=None, budget=None):
     """Upload, verify and name the candidate; the live pointer is left to Polku's promotion. A file the shared files
     already hold isn't sent again. With folder, into that product's folder beside polku-osm, once its hosting is in;
@@ -814,15 +830,7 @@ def upload(directory, resume=False, folder=None, budget=None):
     require(os.environ.get('OSM_ALLOW_PUBLISH') == 'true', 'Publication requires approved OSM_ALLOW_PUBLISH=true')
     directory = Path(directory)
     raw, manifest = hosted(directory)  # (cut once, not again on each reconnect)
-    for attempt in range(RECONNECTS + 1):
-        try:
-            return upload_once(directory, raw, manifest, resume, folder, budget, again=attempt > 0)
-        except Dropped as error:
-            if attempt == RECONNECTS:
-                raise
-            pause = min(30 * 2 ** attempt, 300)
-            print(f'The connection dropped ({error}); reconnecting in {pause} s', flush=True)
-            time.sleep(pause)
+    return reconnecting(lambda attempt: upload_once(directory, raw, manifest, resume, folder, budget, again=attempt > 0))
 
 
 def upload_once(directory, raw, manifest, resume, folder, budget, again):
@@ -1167,7 +1175,7 @@ def verify_access():
         response = error
     with response:
         # A login whose root folder is the OSM directory can't list the website around it
-        return {'sftp_read_access': True, 'lists_above_root': above, 'public_status': response.status,
+        return {'read_access': True, 'lists_above_root': above, 'public_status': response.status,
                 'public_cors': response.headers.get('Access-Control-Allow-Origin') == '*'}
 
 
@@ -1217,7 +1225,7 @@ def main():
             print(json.dumps(test_host(), sort_keys=True))
         elif args.command == 'verify-access':
             print(json.dumps(verify_access(), sort_keys=True))
-            print('Only pinned-host-key SFTP read access checked; no files written or publication verified.')
+            print('Only read access checked; no files written or publication verified.')
             return
         else:
             check(args.url)

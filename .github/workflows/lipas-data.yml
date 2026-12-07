@@ -61,7 +61,7 @@ jobs:
         with:
           python-version: '3.14.3'
       - name: Install pinned dependencies
-        run: python -m pip install --require-hashes -r tools/osm_data/sftp-requirements.txt
+        run: python -m pip install --require-hashes -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
       - name: Fetch each type page by page
         run: python tools/osm_data/lipas.py fetch release
       - name: Build the release from the fetched features
@@ -75,5 +75,10 @@ jobs:
           OSM_FTP_PASSWORD: ${{ secrets.OSM_FTP_PASSWORD }}
           OSM_SFTP_HOST_KEY_SHA256: ${{ secrets.OSM_SFTP_HOST_KEY_SHA256 }}
           OSM_FTP_ROOT: ${{ vars.OSM_FTP_ROOT }}
-          OSM_PUBLIC_URL: ${{ vars.OSM_PUBLIC_URL }}
+          OSM_PUBLIC_URL: ${{ vars[contains(fromJSON(vars.R2_PRODUCTS || '[]'), 'lipas') && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: python tools/osm_data/lipas.py upload release

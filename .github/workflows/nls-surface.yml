@@ -57,7 +57,8 @@ jobs:
       - name: Match
         timeout-minutes: 330
         env:
-          OSM_PUBLIC_URL: ${{ vars.OSM_PUBLIC_URL }}
+          OSM_PUBLIC_URL: ${{ vars[contains(fromJSON(vars.R2_PRODUCTS || '[]'), 'mml') && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
         run: |
           # The node index and the match's SQLite take a few GB; a cell of the NLS copy is removed once read
           python -c 'import shutil; assert shutil.disk_usage(".").free >= 20 * 1024**3, "The match requires 20 GiB free disk"'

@@ -5,6 +5,7 @@ import posixpath
 
 from tools.osm_data import maintenance
 
+HOST = '.r2.cloudflarestorage.com'  # after the account's ID
 COPY_PART = 512 * 1024**2  # a file of 8 parts (4 GiB) or more is copied in parts: one request copies at most 5 GB
 TYPES = {'.json': 'application/json', '.txt': 'text/plain'}
 
