@@ -1,5 +1,6 @@
 """Publication boundaries use in-memory SFTP and HTTP; no live credentials."""
 
+import base64
 import copy
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
@@ -14,11 +15,12 @@ import os
 from pathlib import Path
 import posixpath
 import shutil
+import socket
 import subprocess
 from types import SimpleNamespace
 import tempfile
 from textwrap import dedent
-from threading import Thread
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -1310,6 +1312,40 @@ class PublishTests(unittest.TestCase):
                 real_open_sftp('ftp.example', 'user', 'secret', ENV['OSM_SFTP_HOST_KEY_SHA256'])
         self.assertFalse(transport.authenticated)
         self.assertTrue(transport.closed)
+
+    def test_a_request_the_host_never_answers_counts_as_a_dropped_connection(self):
+        import paramiko
+        key, silent = paramiko.ECDSAKey.generate(), Event()
+        self.addCleanup(silent.set)
+
+        class Server(paramiko.ServerInterface):
+            def check_auth_password(self, username, password):
+                return paramiko.AUTH_SUCCESSFUL
+            def check_channel_request(self, kind, chanid):
+                return paramiko.OPEN_SUCCEEDED
+
+        class Files(paramiko.SFTPServerInterface):
+            def stat(self, path):
+                return paramiko.SFTPAttributes.from_stat(os.stat('/'))
+            def remove(self, path):
+                silent.wait(30)
+                return paramiko.SFTP_OK
+        here, there = socket.socketpair()
+        server = paramiko.Transport(there)
+        self.addCleanup(server.close)
+        server.add_server_key(key)
+        server.set_subsystem_handler('sftp', paramiko.SFTPServer, Files)
+        server.start_server(event=Event(), server=Server())
+        client = paramiko.Transport(here)
+        pin = 'SHA256:' + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
+        config = ('ftp.example', 'user', 'secret', '/', 'https://example.org', pin)
+        with patch('paramiko.Transport', return_value=client), patch.object(publish, 'open_sftp', real_open_sftp), \
+                patch.object(publish, 'ANSWER', 0.5), self.assertRaises(publish.Dropped):
+            with publish.connection(config) as ftp:
+                with self.assertRaises(TimeoutError):
+                    ftp.channel().remove('files/stray')
+                ftp.remove('files/stray')
+        self.assertFalse(silent.is_set())
 
     def test_missing_host_key_pin_rejects_access_without_connection(self):
         with patch.dict('os.environ', {'OSM_SFTP_HOST_KEY_SHA256': ''}):

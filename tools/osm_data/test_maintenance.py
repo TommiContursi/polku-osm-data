@@ -178,6 +178,45 @@ class MaintenanceTests(unittest.TestCase):
             'previous_release': previous, 'manifest_sha256': hashlib.sha256(encoded(m)).hexdigest()})
         return m
 
+    def strays(self, count):
+        """Shared files no release names, beside a live release."""
+        self.shared('live', 7, b'PMTiles live', current=True)
+        paths = [f'{ROOT}/files/{n:064x}.pmtiles' for n in range(count)]
+        self.host.files.update(dict.fromkeys(paths, b'PMTiles stray'))
+        return paths
+
+    def test_many_shared_files_go_with_one_read_of_the_pointer_a_batch(self):
+        paths, reads, real = self.strays(3 * maintenance.BATCH), [], self.ftp.retrbinary
+        with patch.object(self.ftp, 'retrbinary', lambda command, take: (reads.append(command), real(command, take))):
+            maintenance.prune(self.ftp, apply=True, now=NOW)
+        self.assertFalse(self.host.files.keys() & set(paths))
+        self.assertEqual(reads.count('RETR current.json'), 2 + 3)
+
+    def test_a_pointer_changed_between_batches_stops_the_removal(self):
+        paths, calls, real = self.strays(2 * maintenance.BATCH), [], self.ftp.retrbinary
+        def changed(command, take):
+            calls.append(command)
+            if calls.count('RETR current.json') > 3:  # the plan, before the removal and the first batch
+                return take(encoded(pointer(manifest('different'))))
+            real(command, take)
+        with patch.object(self.ftp, 'retrbinary', changed), self.assertRaisesRegex(ValueError, 'pointer changed during'):
+            maintenance.prune(self.ftp, apply=True, now=NOW)
+        self.assertEqual(len(self.host.files.keys() & set(paths)), maintenance.BATCH)
+
+    def test_a_shared_file_removed_though_its_answer_was_lost_does_not_stop_the_rest(self):
+        paths, real = self.strays(8), self.ftp.channel
+        def channel():
+            other = real()
+            remove = other.remove
+            def lost(path):
+                remove(path)
+                raise TimeoutError('timed out')
+            other.remove = lost
+            return other
+        with patch.object(self.ftp, 'channel', channel):
+            maintenance.prune(self.ftp, apply=True, now=NOW)
+        self.assertFalse(self.host.files.keys() & set(paths))
+
     def test_a_shared_file_stays_while_a_release_that_stays_names_it(self):
         self.shared('live', 7, b'PMTiles live', previous='rollback', current=True)
         self.shared('rollback', 14, b'PMTiles rollback')
