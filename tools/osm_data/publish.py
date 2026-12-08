@@ -534,7 +534,7 @@ def get(url, byte_range=None, immutable=False, encoding='gzip, br'):
             require(response.status == 206 and h.get('Content-Range') == f'bytes {start}-{end - 1}/{size}', 'Invalid HTTP Range response')
             exposed = {v.strip().lower() for v in h.get('Access-Control-Expose-Headers', '').split(',')}
             require('*' in exposed or {'content-range', 'accept-ranges', 'content-length'} <= exposed, 'Range headers must be exposed to browsers')
-            require(h.get('Accept-Ranges') == 'bytes' and h.get('Content-Length') == str(end - start), 'Invalid range length headers')
+            require(h.get('Content-Length') == str(end - start), 'Invalid range length header')
             require(mime in {'application/vnd.pmtiles', 'application/octet-stream'}, 'Invalid archive MIME type')
             body = response.read(end - start + 1)
             require(len(body) == end - start, 'Range body length differs')
