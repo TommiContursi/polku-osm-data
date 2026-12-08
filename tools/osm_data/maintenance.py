@@ -12,6 +12,7 @@ from tools.osm_data import publish as p
 BUDGET = 80 * 1024**3
 UPLOAD = '_upload.json'
 STAGED_CELL = 16 * 1024**2  # a cell holds at most 1 MiB, or one tile of at most 8 MiB
+BATCH = 256  # shared files removed between two looks at the live pointer
 
 
 def safe(name):
@@ -155,6 +156,12 @@ def validate_files(ftp,base,expected,partial=False):
     return sum(ftp.size(base+'/'+name) for name in names)
 
 
+def remove_shared(ftp, path):
+    try:
+        ftp.remove(path)
+    except FileNotFoundError:
+        pass  # asked again after a channel failed once the file had gone
+
 
 def prune(ftp, apply=False, incoming_bytes=0, now=None, incoming=None, incoming_files=(), budget=BUDGET, product='OSM'):
     """incoming is the manifest an upload is putting on the host, and incoming_files all the shared files it names,
@@ -274,15 +281,18 @@ def prune(ftp, apply=False, incoming_bytes=0, now=None, incoming=None, incoming_
         p.require(p.retrieve(ftp,'current.json')==before,'Live pointer changed before retention')
         if pending: record_publication(ftp,json.loads(raw),raw,None,now=now)
         # Releases before the shared files they named, so a stopped run leaves no release missing its files
-        for base in sorted(result['delete'],key=lambda path:path.startswith(p.SHARED+'/')):
+        shared=[path for path in result['delete'] if path.startswith(p.SHARED+'/')]
+        for base in result['delete']:
+            if base.startswith(p.SHARED+'/'): continue
             p.require(p.retrieve(ftp,'current.json')==before,'Live pointer changed during retention')
-            if base.startswith(p.SHARED+'/'):
-                ftp.remove(base);continue
             # Keep ownership metadata until payload deletion finishes, so interruption is recoverable.
             last='manifest.json' if base.startswith('releases/') and base.split('/')[-1] in records else UPLOAD
             for name in sorted(children(ftp,base),key=lambda name:name==last):
                 ftp.remove(base+'/'+name)
             ftp.rmd(base)
+        for start in range(0,len(shared),BATCH):
+            p.require(p.retrieve(ftp,'current.json')==before,'Live pointer changed during retention')
+            p.at_once(ftp,shared[start:start+BATCH],remove_shared)
     return result
 
 

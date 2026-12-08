@@ -116,7 +116,7 @@ upload goes on from its staging folder: a file already moved to `files/` isn't s
 refuses a connection is tried again the same way; a refused login isn't. A sixth drop stops the run.
 The host closes a connection left idle: going on, the upload cuts each archive again and passes the cells
 `files/` holds for up to an hour without sending. So an SSH keepalive goes every minute, and an SFTP
-request at least as often while it cuts.
+request at least as often while it cuts. A request the host hasn't answered in 5 minutes counts as a drop.
 
 An interrupted upload is never started again from nothing. **inspect-existing**, with the
 build's run ID in **release**, reports the staged files' sizes without changing the host.
@@ -205,6 +205,8 @@ Learned from the first runs, 2026-11-22 to 24:
   The upload now reconnects and goes on.
 - **The host closes an idle connection:** a resume that passed 40 minutes of cells already sent without a
   request met it closed, again after each reconnect. A request now goes at least once a minute.
+- **Retention reads the live pointer once per 256 shared files,** not before each: that took 1.5 s a file, and
+  an upload with some 9,000 to remove reached its 350 minutes before it sent anything (2026-12-07).
 - **One job writes to the host at a time** where it can. Downloads from it slow down and time out
   while uploads run (#40).
 

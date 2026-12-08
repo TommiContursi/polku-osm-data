@@ -49,6 +49,7 @@ CHANNELS = 4
 BATCH = 64  # cells cut again from an archive, sent 4 at once in batches of 64: at most 64 MiB in memory
 RECONNECTS = 5  # times a dropped connection reconnects, after a pause that doubles from 30 s, up to 5 minutes
 QUIET = 60  # s: the host closes an idle connection: an SSH keepalive this often, and an SFTP request during a cut
+ANSWER = 300  # s the host may take to answer an SFTP request: after that the connection counts as dropped
 try:
     from paramiko import AuthenticationException, SSHException
 except ImportError:  # (the checks of this module that need no SFTP)
@@ -373,6 +374,7 @@ class SFTPFiles:
         """Another SFTP channel of the same SSH connection, in the same folder, for at_once()."""
         import paramiko
         sftp = paramiko.SFTPClient.from_transport(self.transport)
+        sftp.get_channel().settimeout(ANSWER)
         sftp.chdir(self.sftp.getcwd())
         return SFTPFiles(self.transport, sftp)
 
@@ -405,6 +407,7 @@ def open_sftp(host, user, password, expected_fingerprint):
         require(transport.is_authenticated(), 'SFTP authentication failed')
         client = paramiko.SFTPClient.from_transport(transport)
         require(client is not None, 'SFTP subsystem unavailable')
+        client.get_channel().settimeout(ANSWER)  # (paramiko waits for ever, and the keepalive needs no answer)
         return SFTPFiles(transport, client)
     except BaseException:
         transport.close()
