@@ -108,7 +108,7 @@ class ForestTests(unittest.TestCase):
             lon, lat = transform('EPSG:3067', 'EPSG:4326', [366000 + 2000], [7306000 - 2000])
             middle = decoded(tiles[(12, mml.column(lon[0], 12), mml.row(lat[0], 12))])[0]
             self.assertIn(CONIFEROUS, middle)  # Finland's, though Sweden's raster has deciduous there too
-            index = cells.index(Path(tmp) / 'release' / 'forest-12.pmtiles', 4096)  # PNG archives cut into cells
+            index = cells.index(Path(tmp) / 'release' / 'forest-12.pmtiles', 4096)[0]  # PNG archives cut into cells
             self.assertEqual(sum(row[3] > 0 for row in index['cells']), len(index['cells']))
             self.assertIn(DECIDUOUS, middle)
             self.assertLess(len(tiles), (mml.column(box[2], 12) - mml.column(box[0], 12) + 1)

@@ -1,11 +1,13 @@
 """The cut: cells give back the archive tile for tile, and their bytes depend only on their tiles and quadrant."""
+import base64
 import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from pmtiles.reader import MemorySource, Reader, all_tiles
-from pmtiles.tile import Compression, TileType, zxy_to_tileid
+from pmtiles.tile import Compression, TileType, deserialize_header, zxy_to_tileid
 from pmtiles.writer import Writer
 
 from tools.osm_data import cells
@@ -39,11 +41,11 @@ class CellTests(unittest.TestCase):
         week = write(self.tmp / 'week.pmtiles', self.tiles, {'timestamp': '2026-11-16'})
         changed = self.tiles | {(14, 9100, 4600): b'changed'}
         next_week = write(self.tmp / 'next.pmtiles', changed, {'timestamp': '2026-11-23'})
-        first = cells.index(week, 4096)
+        first = cells.index(week, 4096)[0]
         self.assertEqual((first['schema'], first['zoom']), (1, 14))
         self.assertGreater(len(first['cells']), 8)
-        self.assertEqual(first, cells.index(week, 4096), 'the same archive cuts to the same bytes')
-        second = cells.index(next_week, 4096)
+        self.assertEqual(first, cells.index(week, 4096)[0], 'the same archive cuts to the same bytes')
+        second = cells.index(next_week, 4096)[0]
         new = [row for row in second['cells'] if row not in first['cells']]
         self.assertEqual(len(new), 1, 'one cell changed, though the metadata did too')
         z, x, y = new[0][:3]
@@ -57,6 +59,27 @@ class CellTests(unittest.TestCase):
         for row in second['cells']:
             self.assertLessEqual(row[3], 4096 + 1024, 'at most the target, beside its header and directory')
 
+    def test_the_index_is_split_into_pages_that_change_only_where_a_cell_does(self):
+        week = write(self.tmp / 'week.pmtiles', self.tiles, {'timestamp': '2026-11-16'})
+        next_week = write(self.tmp / 'next.pmtiles', self.tiles | {(14, 9100, 4600): b'changed'}, {'timestamp': '2026-11-23'})
+        with patch.object(cells, 'PAGE', 4):
+            index, pages = cells.index(week, 4096)
+            data = {hashlib.sha256(d).hexdigest(): d for _, d in cells.cells(week, 4096)}
+            self.assertGreater(len(pages), 2)
+            paged = [row for page in pages.values() for row in page['cells']]
+            self.assertEqual(sorted(row[:5] for row in paged), sorted(index['cells']), 'each cell in one page')
+            for (z, x, y), page in pages.items():
+                self.assertEqual((page['schema'], page['zoom']), (1, 14))
+                self.assertLessEqual(len(page['cells']), 4)
+                for cz, cx, cy, size, sha, head in page['cells']:
+                    self.assertEqual((cx >> (cz - z), cy >> (cz - z)), (x, y), 'in its page\'s quadrant')
+                    head = base64.b64decode(head)  # the cell's header and root directory, all a reader needs before a tile
+                    header = deserialize_header(head[:127])
+                    self.assertEqual(head, data[sha][:len(head)])
+                    self.assertEqual(len(head), header['root_offset'] + header['root_length'])
+            _, after = cells.index(next_week, 4096)
+        self.assertEqual(len([q for q in after if after[q] != pages.get(q)]), 1, 'only the changed cell\'s page changed')
+
     def test_vector_tiles_are_cut_into_cells_of_vector_tiles(self):
         mvt = write(self.tmp / 'mvt.pmtiles', self.tiles, {}, TileType.MVT)
         for _, data in cells.cells(mvt, 4096):
@@ -68,12 +91,12 @@ class CellTests(unittest.TestCase):
             with self.subTest(name):
                 made = {hashlib.sha256(data).hexdigest() + '.pmtiles': data
                         for _, data in cells.cells(fixtures / f'{name}.pmtiles', 4096)}
-                made['index.json'] = cells.encoded(cells.index(fixtures / f'{name}.pmtiles', 4096))
+                made['index.json'] = cells.encoded(cells.index(fixtures / f'{name}.pmtiles', 4096)[0])
                 self.assertEqual({p.name: p.read_bytes() for p in (fixtures / f'{name}-cells').iterdir()}, made)
 
     def test_a_tile_larger_than_the_target_is_a_cell_of_its_own(self):
         big = write(self.tmp / 'big.pmtiles', {(14, 9100, 4600): bytes(5000), (14, 9101, 4600): b'small'}, {})
-        rows = cells.index(big, 4096)['cells']
+        rows = cells.index(big, 4096)[0]['cells']
         self.assertEqual([row[:3] for row in rows], [[14, 9100, 4600], [14, 9101, 4600]])
 
 

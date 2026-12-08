@@ -1,7 +1,9 @@
 """An archive cut into cells: plain PMTiles files of at most 1 MiB, by a quadtree, and an index naming each cell by its
 SHA-256. A cell's bytes depend only on its tiles and its quadrant, so it keeps its name while they don't change, and
-an upload sends only the cells that changed."""
+an upload sends only the cells that changed. The index is split into pages too, by a quadtree, so a reader needs only
+the pages of the places it shows (Polku #1388)."""
 
+import base64
 from contextlib import contextmanager
 import gzip
 import hashlib
@@ -19,6 +21,9 @@ TARGET = 1 << 20
 KINDS = {(TileType.UNKNOWN, Compression.GZIP), (TileType.MVT, Compression.GZIP), (TileType.WEBP, Compression.NONE),
          (TileType.PNG, Compression.NONE)}
 KEPT = ('name', 'format', 'schema', 'attribution', 'license')  # the metadata that doesn't change from week to week
+# cells a page of the index names at most: in the largest indexes, a view's pages and the list of pages in the pointer
+# came to the fewest bytes together at 128 (Polku #1388)
+PAGE = 128
 
 
 def directory(get_bytes, header):
@@ -109,12 +114,43 @@ def cells(path, target=None):
         yield from cut(*opened, target)
 
 
+def head(data):
+    """A cell's header and root directory: what a reader needs of it before its tiles."""
+    header = deserialize_header(data[:127])
+    require(header['root_offset'] == 127, 'A cell\'s root directory follows its header')
+    return data[:127 + header['root_length']]
+
+
+def pages(rows):
+    """An index's rows by page, {(z, x, y): rows}: a quadrant splits in four while it names more than PAGE cells, so
+    each cell is in the one page whose quadrant holds it, as each tile is in one cell."""
+    out, stack = {}, [(0, 0, 0, rows)]
+    while stack:
+        z, x, y, group = stack.pop()
+        if len(group) > PAGE:  # (cells don't overlap: a quadrant with two or more has none as large as itself)
+            parts = {}
+            for row in group:
+                shift = row[0] - z - 1
+                parts.setdefault(((row[1] >> shift) & 1, (row[2] >> shift) & 1), []).append(row)
+            stack += [(z + 1, 2 * x + dx, 2 * y + dy, part) for (dx, dy), part in parts.items()]
+        else:
+            out[(z, x, y)] = group
+    return dict(sorted(out.items()))
+
+
 def index(path, target=None):
-    """The archive's index: its zoom, and each cell as [z, x, y, bytes, sha256]; the cells lie beside it, as
-    <sha256>.pmtiles."""
+    """The archive's index, its zoom and each cell as [z, x, y, bytes, sha256], and its pages, {quadrant: page}: each
+    an index of the cells in its quadrant whose rows add the cell's head in base64, so a reader that has the page reads
+    a tile in one Range read. The cells lie beside them, as <sha256>.pmtiles."""
+    rows, heads = [], {}
     with archive(path) as opened:
-        rows = [[*quadrant, len(data), hashlib.sha256(data).hexdigest()] for quadrant, data in cut(*opened, target)]
-    return {'schema': 1, 'zoom': opened[0]['min_zoom'], 'cells': rows}
+        for quadrant, data in cut(*opened, target):
+            rows.append([*quadrant, len(data), hashlib.sha256(data).hexdigest()])
+            heads[rows[-1][4]] = base64.b64encode(head(data)).decode()
+    zoom = opened[0]['min_zoom']
+    return ({'schema': 1, 'zoom': zoom, 'cells': rows},
+            {q: {'schema': 1, 'zoom': zoom, 'cells': [[*row, heads[row[4]]] for row in group]}
+             for q, group in pages(rows).items()})
 
 
 def encoded(value):

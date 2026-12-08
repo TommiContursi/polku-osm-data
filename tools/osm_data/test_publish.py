@@ -1503,7 +1503,8 @@ class CellsTests(unittest.TestCase):
 
     def setUp(self):
         PublishTests.setUp(self)
-        for patcher in (patch.dict('os.environ', {'OSM_CELLS': 'true'}), patch.object(cells, 'TARGET', 2048)):
+        for patcher in (patch.dict('os.environ', {'OSM_CELLS': 'true'}), patch.object(cells, 'TARGET', 2048),
+                        patch.object(cells, 'PAGE', 2)):  # (several pages)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.tiles = {(14, 9100 + n % 20, 4600 + n // 20): tile(n) for n in range(300)}
@@ -1536,21 +1537,28 @@ class CellsTests(unittest.TestCase):
         ways = first['datasets']['ways']
         self.assertEqual(ways['format'], publish.CELLS)
         self.assertTrue(ways['url'].startswith('../../files/') and ways['url'].endswith('.json'))
-        rows = self.cells(first)
+        rows, pages = self.cells(first), publish.page_entries(ways)
         self.assertGreater(len(rows), 3)
-        for entry in rows:
+        for entry in rows + pages:
             self.assertEqual(hashlib.sha256(self.host.files[ROOT + '/' + publish.shared_path(entry)]).hexdigest(), entry['sha256'])
+        # the pages name the index's cells, each once, with its head
+        paged = [row for entry in pages for row in json.loads(self.host.files[ROOT + '/' + publish.shared_path(entry)])['cells']]
+        self.assertEqual(sorted(row[4] for row in paged), sorted(entry['sha256'] for entry in rows))
+        for row in paged:
+            cell = self.host.files[ROOT + '/' + publish.shared_path({'path': row[4] + '.pmtiles', 'sha256': row[4]})]
+            self.assertTrue(cell.startswith(base64.b64decode(row[5])))
         self.assertEqual([n for n in self.host.files if n.startswith(ROOT + '/releases/new-release/')],
                          [ROOT + '/releases/new-release/manifest.json'])
         archive = hashlib.sha256((Path(self.tmp.name) / 'new-release' / 'ways.pmtiles').read_bytes()).hexdigest()
         self.assertFalse([n for n in self.host.files if archive in n], 'the whole archive never goes up')
         publish.check(PUBLIC + '/current.json')
-        # A week later one tile changed: its cell, the index and the manifest go up
+        # A week later one tile changed: its cell, its page, the index and the manifest go up
         self.host.uploads.clear()
         second = self.publish(self.build('next-release', self.tiles | {(14, 9100, 4600): b'changed'}, '2026-11-27T00:00:00Z'))
         new = [entry for entry in self.cells(second) if entry not in rows]
+        page, = [entry for entry in publish.page_entries(second['datasets']['ways']) if entry not in pages]
         self.assertEqual(len(new), 1)
-        self.assertEqual(self.sent(), sorted(['_upload.json', 'manifest.json', 'ways.cells.json', new[0]['path']]))
+        self.assertEqual(self.sent(), sorted(['_upload.json', 'manifest.json', 'ways.cells.json', new[0]['path'], page['path']]))
         publish.check(PUBLIC + '/current.json')
         # Polku's rollback finds every cell of the predecessor at its size, and refuses a missing one
         saved = next(p for p in (Path(self.tmp.name) / 'next-release').glob('rollback-*.json')
@@ -1565,10 +1573,10 @@ class CellsTests(unittest.TestCase):
         with patch.object(publish, 'verify_file', wraps=publish.verify_file) as verify:
             publish.rollback(saved, expected_current='next-release')
         verify.assert_not_called()
-        # Retention keeps every cell the releases that stay name, and stops when an index is missing
+        # Retention keeps every cell and page the releases that stay name, and stops when an index is missing
         with publish.connection(publish.settings()) as ftp:
             publish.maintenance.prune(ftp, apply=True)
-        for entry in rows + new:
+        for entry in rows + new + pages + [page]:
             self.assertIn(ROOT + '/' + publish.shared_path(entry), self.host.files)
         index, = publish.indexes(second)
         del self.host.files[ROOT + '/' + publish.place(second['release'], index)]
@@ -1616,12 +1624,21 @@ class CellsTests(unittest.TestCase):
         self.assertIn((f"{ROOT}/{stage}/{changed['path']}", None, changed['bytes']), self.host.uploads)
         self.assertEqual(hashlib.sha256(self.host.files[ROOT + '/' + publish.shared_path(changed)]).hexdigest(), changed['sha256'])
 
+    def test_a_manifest_with_pages_that_dont_fit_its_dataset_is_refused(self):
+        _, hosted = publish.hosted(self.build('new-release', self.tiles))
+        publish.validate(hosted)
+        row = hosted['datasets']['ways']['pages'][0]
+        for broken in [[], [row[:4]], [[15, 0, 0, *row[3:]]], [[1, 2, 0, *row[3:]]], [[*row[:3], 0, row[4]]],
+                       [[*row[:4], row[4].upper()]], [[*row[:3], '1', row[4]]]]:
+            with self.subTest(pages=broken), self.assertRaisesRegex(ValueError, 'Invalid index pages'):
+                publish.validate(hosted | {'datasets': {'ways': hosted['datasets']['ways'] | {'pages': broken}}})
+
     def test_cells_go_up_over_several_channels(self):
         directory = self.build('new-release', self.tiles)
         publish.upload(directory)
         _, hosted = publish.hosted(directory)
         self.assertGreater(len(self.cells(hosted)), publish.CHANNELS)
-        self.assertEqual(self.host.channels, publish.CHANNELS, "one batch of cells: its channels, opened once")
+        self.assertEqual(self.host.channels, 2 * publish.CHANNELS, "the index's pages, then one batch of cells: each one's channels, opened once")
 
     def test_a_dropped_connection_connects_again_and_sends_only_the_cells_not_yet_moved(self):
         directory = self.build('new-release', self.tiles)

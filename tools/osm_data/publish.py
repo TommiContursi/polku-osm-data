@@ -120,6 +120,12 @@ def validate(manifest, pointed=False):
         entry = isinstance(url, str) and urls.get(url)
         suffix = {CELLS: '.json', SEARCH: '.gzt'}.get(dataset.get('format'), '.pmtiles')
         require(entry and url.endswith(suffix), 'Unsafe dataset URL')
+        if 'pages' in dataset:  # each page's quadrant, size and SHA-256 (cells.index())
+            zoom, rows = dataset.get('zoom'), dataset['pages']
+            require(dataset.get('format') == CELLS and type(zoom) is int and isinstance(rows, list) and rows
+                    and all(isinstance(r, list) and len(r) == 5 and all(type(v) is int for v in r[:4])
+                            and 0 <= r[0] <= zoom and 0 <= r[1] < 2 ** r[0] and 0 <= r[2] < 2 ** r[0] and r[3] > 0
+                            and isinstance(r[4], str) and re.fullmatch('[a-f0-9]{64}', r[4]) for r in rows), 'Invalid index pages')
         require(entry['bytes'] == dataset.get('bytes') and entry['sha256'] == dataset.get('sha256') and entry['bytes'] > 0,
                 'Dataset and file integrity disagree')
     return manifest
@@ -142,11 +148,17 @@ def cut(directory, manifest):
     for dataset in result['datasets'].values():
         archive = dataset['url']
         print(f'Cut {archive} into cells', flush=True)
-        body = cells.encoded(cells.index(directory / archive))
+        index, pages = cells.index(directory / archive)
+        body = cells.encoded(index)
         path = archive.removesuffix('.pmtiles') + INDEX
         (directory / path).write_bytes(body)
         files[archive] = {'path': path, 'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}
-        dataset.update(url=path, bytes=len(body), sha256=files[archive]['sha256'], format=CELLS)
+        rows = []  # each page lies beside the index as <sha256>.json, a shared file its dataset names (named())
+        for quadrant, page in pages.items():
+            data = cells.encoded(page)
+            rows.append([*quadrant, len(data), hashlib.sha256(data).hexdigest()])
+            (directory / f'{rows[-1][4]}.json').write_bytes(data)
+        dataset.update(url=path, bytes=len(body), sha256=files[archive]['sha256'], format=CELLS, pages=rows)
     result['files'] = list(files.values())
     return result
 
@@ -186,10 +198,17 @@ def indexes(manifest):
     return [f for f in manifest['files'] if f.get('url', f['path']) in urls]
 
 
+def page_entries(dataset):
+    """A cells dataset's index pages, as shared entries."""
+    return [share({'path': sha + '.json', 'bytes': size, 'sha256': sha}) for *_, size, sha in dataset.get('pages', ())]
+
+
 def named(manifest, read, read_all=None):
-    """Every shared file the manifest's indexes name: a cells index's cells, a search root's group indexes and the
-    files they name. read(entry) gives an index's bytes, or None where it isn't there: it then names nothing. read_all
-    reads a list of them at once, in order."""
+    """Every shared file the manifest's indexes name: a cells index's pages and cells, a search root's group indexes
+    and the files they name. read(entry) gives an index's bytes, or None where it isn't there: it then names nothing.
+    read_all reads a list of them at once, in order."""
+    for dataset in manifest['datasets'].values():
+        yield from page_entries(dataset)
     for f in indexes(manifest):
         body = read(f)
         if body is None:
@@ -549,13 +568,17 @@ def get(url, byte_range=None, immutable=False, encoding='gzip, br'):
 
 
 def probe(url, manifest, raw, samples=None):
-    """The public manifest, and each archive's Range reads (or, for cells, the index and its first, middle and last
-    cells); compared with the bytes just hashed, where there are any."""
+    """The public manifest, and each archive's Range reads (or, for cells, the index, its first page and its first,
+    middle and last cells); compared with the bytes just hashed, where there are any."""
     require(get(f"{url}/releases/{manifest['release']}/manifest.json", immutable=True) == raw, 'Public manifest differs')
     for dataset in current(manifest)['datasets'].values():
         reads = [(dataset['url'], dataset['bytes'])]
         if dataset.get('format') == CELLS:
             rows = cells_of(get(f"{url}/{dataset['url']}", immutable=True), index_entry(dataset))
+            for page in page_entries(dataset)[:1]:
+                body = get(f'{url}/{shared_path(page)}', immutable=True)
+                require(len(body) == page['bytes'] and hashlib.sha256(body).hexdigest() == page['sha256'],
+                        'Public index page differs: ' + shared_path(page))
             reads = [(shared_path(rows[i]), rows[i]['bytes']) for i in sorted({0, len(rows) // 2, len(rows) - 1})]
         for path, size in reads:
             for start, end in offsets(size):

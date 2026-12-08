@@ -197,5 +197,5 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(sorted(els), [50, 51, 52, 53, 54, 55, 56, 59, 60, 61, 63])  # no tree (62): Polku #1577
         self.assertEqual(els[52]['tags']['drinking_water'], 'yes')
         self.assertIn('center', els[60])  # a bunker drawn as a building: its point is its centre
-        cut = cells.index(out / manifest['datasets']['points']['url'])  # goes up in cells as every product does
+        cut = cells.index(out / manifest['datasets']['points']['url'])[0]  # goes up in cells as every product does
         self.assertEqual((cut['zoom'], len(cut['cells'])), (12, 1))
