@@ -294,6 +294,20 @@ in no cell is empty, as in an archive. Every other field of the dataset is as
 before. `tools/fixtures/osm-geometry-cells/` is the cut of
 `osm-geometry.pmtiles` at a 4 KiB target.
 
+The index is also split into pages, listed as the dataset's `pages`:
+`[[z, x, y, bytes, sha256], …]`. A quadtree splits the cells from the whole
+world down while a quadrant holds more than 128 (`PAGE`). Each page is a
+shared file, `<sha256>.json`, of its quadrant's cells:
+
+```json
+{"schema": 1, "zoom": 14, "cells": [[9, 290, 140, 812345, "<sha256>", "<head>"], …]}
+```
+
+`head` is the cell's header and root directory (its first 127 bytes and the
+root), in base64, so a reader that has the page reads a tile with one Range
+read. A page keeps its name while its cells don't change. The whole index stays
+for readers without pages.
+
 ## Routing data
 
 `routing.py` mirrors brouter.de's squares (docs/OPERATIONS.md). Each release is `polku-routing/releases/<release>/`,
