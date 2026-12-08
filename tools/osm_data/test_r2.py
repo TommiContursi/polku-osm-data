@@ -168,7 +168,7 @@ class Bucket:
         if not found:
             raise HTTPError(request.full_url, 404, 'missing', {}, None)
         body, headers = found[0], found[1] | {
-            'Access-Control-Allow-Origin': '*', 'Accept-Ranges': 'bytes',
+            'Access-Control-Allow-Origin': '*',  # (and no Accept-Ranges: Cloudflare's 206 goes without)
             'Access-Control-Expose-Headers': 'ETag, Content-Length, Content-Range, Accept-Ranges'}
         if span := request.get_header('Range'):
             start, end = map(int, span.removeprefix('bytes=').split('-'))
