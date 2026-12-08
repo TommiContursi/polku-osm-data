@@ -1540,7 +1540,9 @@ class CellsTests(unittest.TestCase):
         rows, pages = self.cells(first), publish.page_entries(ways)
         self.assertGreater(len(rows), 3)
         for entry in rows + pages:
-            self.assertEqual(hashlib.sha256(self.host.files[ROOT + '/' + publish.shared_path(entry)]).hexdigest(), entry['sha256'])
+            self.assertTrue(hashlib.sha256(self.host.files[ROOT + '/' + publish.shared_path(entry)]).hexdigest().startswith(entry['sha256']))
+        # a page is named by the first 16 hex digits of its SHA-256, so the pointer's list of them stays short
+        self.assertEqual({len(entry['sha256']) for entry in pages}, {publish.PAGE_NAME})
         # the pages name the index's cells, each once, with its head
         paged = [row for entry in pages for row in json.loads(self.host.files[ROOT + '/' + publish.shared_path(entry)])['cells']]
         self.assertEqual(sorted(row[4] for row in paged), sorted(entry['sha256'] for entry in rows))
@@ -1573,6 +1575,12 @@ class CellsTests(unittest.TestCase):
         with patch.object(publish, 'verify_file', wraps=publish.verify_file) as verify:
             publish.rollback(saved, expected_current='next-release')
         verify.assert_not_called()
+        # a page whose name is already on the host at another size stops the upload: the name is part of its SHA-256
+        squatted = ROOT + '/' + publish.shared_path(page)
+        self.host.files[squatted] += b' '
+        with self.assertRaisesRegex((ValueError, RuntimeError), 'Shared file size differs'):
+            publish.upload(self.build('third-release', self.tiles | {(14, 9100, 4600): b'changed'}, '2026-12-04T00:00:00Z'))
+        self.host.files[squatted] = self.host.files[squatted][:-1]
         # Retention keeps every cell and page the releases that stay name, and stops when an index is missing
         with publish.connection(publish.settings()) as ftp:
             publish.maintenance.prune(ftp, apply=True)

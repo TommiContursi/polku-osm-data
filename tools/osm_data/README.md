@@ -295,9 +295,12 @@ before. `tools/fixtures/osm-geometry-cells/` is the cut of
 `osm-geometry.pmtiles` at a 4 KiB target.
 
 The index is also split into pages, listed as the dataset's `pages`:
-`[[z, x, y, bytes, sha256], …]`. A quadtree splits the cells from the whole
+`[[z, x, y, bytes, name], …]`. A quadtree splits the cells from the whole
 world down while a quadrant holds more than 128 (`PAGE`). Each page is a
-shared file, `<sha256>.json`, of its quadrant's cells:
+shared file, `<name>.json`, of its quadrant's cells. Its name is the first 16
+hex digits of its SHA-256 (`PAGE_NAME`), so the list stays short: an upload
+takes a page already on the host only at the same size, and every check
+compares the start of its SHA-256.
 
 ```json
 {"schema": 1, "zoom": 14, "cells": [[9, 290, 140, 812345, "<sha256>", "<head>"], …]}

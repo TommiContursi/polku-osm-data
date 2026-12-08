@@ -63,7 +63,8 @@ def send_missing(source, target, folder, pointers, there):
     is whole. Returns the paths R2 then has from the host: a release's files that no manifest names aren't copied."""
     paths = [path for path in there if RECORD.fullmatch(path)]
     records = {path: raw for path, raw in zip(paths, publish.at_once(source, paths, read)) if raw is not None}
-    digests = {path: path.removeprefix(publish.SHARED + '/')[:64] for path in there if path.startswith(publish.SHARED + '/')}
+    # (a shared file's name is its SHA-256, or an index page's the start of it)
+    digests = {path: path.removeprefix(publish.SHARED + '/').split('.')[0] for path in there if path.startswith(publish.SHARED + '/')}
     for path, raw in records.items():
         if path.startswith('maintenance/'):
             receipt = json.loads(raw)
@@ -89,7 +90,8 @@ def send_missing(source, target, folder, pointers, there):
                 sha.update(chunk)
                 body.write(chunk)
             channel.retrbinary('RETR ' + path, take)
-            require(sha.hexdigest() == digests[path], 'Damaged on the host: ' + path)
+            require(len(digests[path]) in (publish.PAGE_NAME, 64) and sha.hexdigest().startswith(digests[path]),
+                    'Damaged on the host: ' + path)
             body.seek(0)
             target.storbinary('STOR ' + path, body)
     have = listing(target)
