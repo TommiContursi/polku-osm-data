@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import math
@@ -48,6 +49,7 @@ MAX_AGE = 14  # days: an older dump is refused
 SHORT = 0.9  # of each source's count in the previous release, at least
 TARGET = 48 * 1024  # a file's gzipped bytes, at most, unless one word's records alone are more
 TOP = 30  # records in a split prefix's list, for queries that short
+READS, READ_BACK_OFF = 3, 15  # tries a hosted file when building on the host's release, and seconds before the second
 CHANGES = 24 * 1024  # a group's changed records, in bytes, before its files are made again
 INLINE = 1024  # a file smaller than this, gzipped, goes into its group's index as text (half the files are under it),
 INLINED = 8 * 1024  # up to this many of a group's gzipped bytes, so a large group's index stays small
@@ -548,13 +550,26 @@ def require_counts(sources, previous):
                 f'{name} gave {sources[name][field]} {field}, the previous release {before}')
 
 
-def host_reader(url):
-    """read(entry) for a release's files among the host's shared files, each checked by its SHA-256."""
+def host_reader(url, sleep=time.sleep):
+    """read(entry) for a release's files among the host's shared files, each checked by its SHA-256. A read that stalls
+    or meets a server error is tried again after a pause that doubles: one slow file of thousands mustn't stop the build
+    (Polku#1946)."""
     def read(entry):
         location = f'{url}/{publish.shared_path(entry)}'
-        request = urllib.request.Request(location, headers={'User-Agent': 'Mozilla/5.0', 'Accept-Encoding': 'identity'})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            body = response.read()
+        for attempt in range(1, READS + 1):
+            request = urllib.request.Request(location, headers={'User-Agent': 'Mozilla/5.0', 'Accept-Encoding': 'identity'})
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    body = response.read()
+                break
+            except (OSError, http.client.HTTPException) as error:  # HTTP errors and bodies cut short too
+                if isinstance(error, HTTPError):
+                    error.close()
+                if isinstance(error, HTTPError) and error.code < 500 and error.code != 429 or attempt == READS:
+                    raise
+                pause = READ_BACK_OFF * 2 ** (attempt - 1)
+                print(f'{location}: {error}; again in {pause} s', flush=True)
+                sleep(pause)
         require(hashlib.sha256(body).hexdigest() == entry['sha256'], 'Hosted search file differs: ' + location)
         return body
     return read

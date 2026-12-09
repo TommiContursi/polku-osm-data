@@ -4,6 +4,7 @@ the previous release, uploaded beside polku-osm and promoted."""
 from datetime import datetime, timezone
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -372,6 +373,33 @@ class HostTests(unittest.TestCase):
             self.assertEqual(json.loads(host.files[BASE + '/current.json'])['release'], second['release'])
             self.assertTrue(any(p.startswith(BASE + '/files/') for p in host.files))
             self.assertFalse(any(p.startswith(SITE + '/polku-osm/') for p in host.files), 'nothing in polku-osm')
+
+
+class HostReaderTests(unittest.TestCase):
+    """A file of the host's release that stalls or meets a server error is read again; one the host lacks isn't."""
+
+    def test_a_stalled_read_is_tried_again_and_a_missing_file_is_not(self):
+        body = b'group'
+        entry = {'path': 'x.gzt', 'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}
+        answers, asked, paused = [TimeoutError('The read operation timed out'), io.BytesIO(body)], [], []
+
+        def urlopen(request, timeout):
+            asked.append(request.full_url)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with patch.object(search.urllib.request, 'urlopen', urlopen):
+            self.assertEqual(search.host_reader('https://host/polku-search', paused.append)(entry), body)
+            self.assertEqual((len(asked), paused), (2, [search.READ_BACK_OFF]))
+            answers[:] = [search.HTTPError('https://host/x', 404, 'Not Found', {}, None)]
+            with self.assertRaises(search.HTTPError):
+                search.host_reader('https://host/polku-search', paused.append)(entry)
+            self.assertEqual((len(asked), len(paused)), (3, 1), 'a 404 isn\'t asked again')
+            answers[:] = [TimeoutError('stalled')] * search.READS
+            with self.assertRaises(TimeoutError):
+                search.host_reader('https://host/polku-search', paused.append)(entry)
+            self.assertEqual(paused[1:], [search.READ_BACK_OFF, 2 * search.READ_BACK_OFF], 'longer each time, then it stops')
 
 
 if __name__ == '__main__':
