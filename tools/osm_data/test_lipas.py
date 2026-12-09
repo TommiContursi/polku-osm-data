@@ -149,7 +149,7 @@ class LipasTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual((self.tmp / 'release' / f'{name}.pmtiles').read_bytes(),
                                  (FIXTURES / f'lipas-{name}.pmtiles').read_bytes())
-                self.assertEqual(cells.encoded(cells.index(self.tmp / 'release' / f'{name}.pmtiles', 4096)),
+                self.assertEqual(cells.encoded(cells.index(self.tmp / 'release' / f'{name}.pmtiles', 4096)[0]),
                                  (FIXTURES / f'lipas-{name}-cells' / 'index.json').read_bytes(), 'and their cells, as Polku reads them')
         self.assertEqual({name: d['features'] for name, d in manifest['datasets'].items()}, {'4411': 3, '301': 6})
 
