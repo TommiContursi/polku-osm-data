@@ -1,8 +1,12 @@
 """The forest's kind: the mixed rule, the smoothing, the tiles' PNG and their coarser zooms, on small synthetic rasters."""
 
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +24,9 @@ from tools.osm_data.forest import CONIFEROUS, DECIDUOUS, MIXED, NONE, OUTSIDE, S
 def decoded(data):
     with MemoryFile(data) as memory, memory.open() as image:
         return image.read(1), image.colormap(1)
+
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class ForestTests(unittest.TestCase):
@@ -113,6 +120,13 @@ class ForestTests(unittest.TestCase):
             self.assertIn(DECIDUOUS, middle)
             self.assertLess(len(tiles), (mml.column(box[2], 12) - mml.column(box[0], 12) + 1)
                             * (mml.row(box[1], 12) - mml.row(box[3], 12) + 1))
+            # the workflow's own step that measures the cells runs on this release (polku-osm-data#74's review)
+            workflow = (ROOT / '.github/workflows/forest-data.yml').read_text()
+            step = next(part for part in workflow.split("python - <<'EOF'")[1:] if 'cells.index' in part).split('\n', 1)[1].split('EOF')[0]
+            run = subprocess.run([sys.executable, '-c', textwrap.dedent(step)], cwd=tmp, capture_output=True, text=True,
+                                 env={**os.environ, 'PYTHONPATH': str(ROOT)})
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn('- zoom 12:', run.stdout)
 
 
 def write(path, epsg, transform, kind, size):

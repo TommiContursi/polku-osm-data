@@ -148,7 +148,7 @@ jobs:
           from pathlib import Path
           from tools.osm_data import cells
           for z in (10, 11, 12):
-              index = cells.index(Path(f'release/forest-{z}.pmtiles'))
+              index = cells.index(Path(f'release/forest-{z}.pmtiles'))[0]  # (the index; its pages are [1])
               total = sum(row[3] for row in index['cells'])
               print(f"- zoom {z}: {len(index['cells'])} cells, {total:,} bytes, index {len(cells.encoded(index)):,} bytes")
           print('- manifest:', json.dumps({k: v['tiles'] for k, v in json.loads(Path('release/manifest.json').read_text())['datasets'].items()}))
