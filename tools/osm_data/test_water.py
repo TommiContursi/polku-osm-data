@@ -98,6 +98,7 @@ class WaterPlane(unittest.TestCase):
         self.assertEqual(cells[200, 187], W.LAND)  # an intermittent stream
         self.assertEqual(cells[50, 100], W.LAND)  # the pier on the lake
         self.assertEqual(cells[96, 32], W.LAND)  # the pier area's edge
+        self.assertEqual(cells[104, 16], W.LAND)  # its closing edge too
         self.assertEqual(cells[104, 32], W.WATER)  # and within it, as the hidden map draws it
         self.assertEqual(cells[127, 64], W.WATER)  # where the stream meets the lake, the lake stays water
         self.assertEqual(cells.shape, (512, 512))  # a zoom-14 tile is 256 cells: the window holds four

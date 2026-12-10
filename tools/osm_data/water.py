@@ -195,7 +195,8 @@ def water_cells(get, x0, y0, width, height):
                     streams.extend(at(line) for line in lines)
             for kind, props, lines in layers['transportation']:
                 if props.get('class') == 'pier':
-                    piers.extend(at(line) for line in lines)  # (a line, or an area's rings: MapLibre strokes both)
+                    # a line, or an area's rings, closed (the tile leaves out the last point): MapLibre strokes both
+                    piers.extend(at(line + line[:1] if kind == 3 else line) for line in lines)
     shape = (height, width)
     out = np.zeros(shape, np.uint8)
     shapes = [(g, WATER) for g in fills] + [(g, WATER) for g in [band(rivers, 3)] if g is not None]
