@@ -544,12 +544,12 @@ A plane that is empty is left out. The planes: 1 `water` (2 bits: 0 land, 1 wate
 clear), 3 `fair` (4 bits, fairway class; none yet), 4 `restrict` (none yet), 5 `reeds`, 6 `rapids`, 7 `barrier`, 8
 `locks`, 9 `portage`, 10 `shallow` and 11 `surveyed` (none yet), 1 bit unless said. The water is OpenFreeMap's
 zoom-14 `water`, `waterway` and `transportation` layers drawn as Polku's hidden map draws them (`js/water.js`), by
-pixel centres, except that a stream doesn't overwrite a lake; the rest are the OSM release's hazards, barriers and
-wetlands drawn as `js/water-search.js` draws them, a barrier closing its river from bank to bank. The coarse level
-marks a cell water where any fine cell is, a costlier plane where all its water cells have it, a cheaper one
-(`portage`, `surveyed`) where any has it, and the least fairway class. The OSM data counts as looked at in the
-countries the release has all three products for. Its manifest adds `planes`, `sources`, `tile_size` and `format`,
-and its `source` has OpenFreeMap's `version` and the OSM release's.
+pixel centres, except that a stream doesn't overwrite a lake and a pier mapped as an area is land throughout; the
+rest are the OSM release's hazards, barriers and wetlands drawn as `js/water-search.js` draws them, a barrier
+closing its river from bank to bank. The coarse level marks a cell water where any fine cell is, a costlier plane
+where all its water cells have it, a cheaper one (`portage`, `surveyed`) where any has it, and the least fairway
+class. The OSM data counts as looked at in the countries the release has all three products for. Its manifest adds
+`planes`, `sources`, `tile_size` and `format`, and its `source` has OpenFreeMap's `version` and the OSM release's.
 
 `water.py check` reads the water planes today's router drew (`tools/fixtures/water-grids/`, recorded by Polku's
 `tools/water_probe.py --record`): at each place at least 99 % of the cells agree on water, and the leg's ends are
