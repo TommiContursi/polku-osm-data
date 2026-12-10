@@ -295,5 +295,26 @@ class Build(unittest.TestCase):
                 self.assertGreater(sum(row[3] for row in cells.index(Path(work) / 'release' / f'water-{z}.pmtiles')[0]['cells']), 0)
 
 
+class FetchOSM(unittest.TestCase):
+    def test_a_new_fetch_replaces_the_last_release_rather_than_mixing_them(self):
+        body = b'cell'
+        sha = __import__('hashlib').sha256(body).hexdigest()
+        manifest = {'release': 'new', 'datasets': {f'{c}-{k}': {'kind': k, 'country': c, 'format': W.publish.CELLS,
+                                                               'url': f'{c}/{k}.cells.json', 'bytes': 1, 'sha256': 'x'}
+                                                   for c in ('finland', 'estonia') for k in W.PRODUCTS}}
+        get = lambda url, *rest: json.dumps(manifest).encode() if url.endswith('current.json') else body
+        cell = {'path': 'a.pmtiles', 'bytes': len(body), 'sha256': sha}
+        with tempfile.TemporaryDirectory() as work, patch.object(W, 'SOURCES', Path(work)), \
+                patch.object(W.publish, 'get', get), patch.object(W.publish, 'cells_of', lambda *a: [cell]):
+            stale = Path(work) / 'osm' / 'sweden' / 'hazards' / 'old.pmtiles'
+            stale.parent.mkdir(parents=True)
+            stale.write_bytes(b'old')
+            W.fetch_osm('https://example.org/polku-osm')
+            self.assertFalse(stale.exists())
+            self.assertEqual(len(list((Path(work) / 'osm').glob('*/*/*.pmtiles'))), 6)
+            record = json.loads((Path(work) / 'osm' / 'release.json').read_text())
+            self.assertEqual((record['release'], record['countries']), ('new', ['estonia', 'finland']))
+
+
 if __name__ == '__main__':
     unittest.main()

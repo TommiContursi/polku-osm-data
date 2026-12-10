@@ -19,6 +19,7 @@ import json
 import math
 import multiprocessing
 import os
+import shutil
 from pathlib import Path
 import struct
 import sys
@@ -684,7 +685,8 @@ def fetch_osm(base=OSM):
     and the release's name and the countries it has all three for (the ones its planes say were looked at) into
     SOURCES/osm/release.json."""
     manifest = json.loads(publish.get(f'{base}/current.json'))
-    folder, count, seen = SOURCES / 'osm', 0, set()
+    folder, count, seen = SOURCES / 'osm.new', 0, set()  # (in place of the last fetch only once this one is whole)
+    shutil.rmtree(folder, ignore_errors=True)
     for dataset in manifest['datasets'].values():
         if dataset.get('kind') not in PRODUCTS:
             continue
@@ -702,6 +704,8 @@ def fetch_osm(base=OSM):
     require(countries, f"No country has all of {', '.join(PRODUCTS)} in OSM release {manifest['release']}")
     (folder / 'release.json').write_text(json.dumps({'release': manifest['release'], 'url': f'{base}/current.json',
                                                      'countries': countries}))
+    shutil.rmtree(SOURCES / 'osm', ignore_errors=True)
+    folder.rename(SOURCES / 'osm')
     print(f"{count} cells of OSM release {manifest['release']}, all of it for {', '.join(countries)}", flush=True)
 
 
