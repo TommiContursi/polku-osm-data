@@ -18,7 +18,7 @@ if not __package__:
 from tools.osm_data import maintenance, publish, routing
 from tools.osm_data.publish import require
 
-PRODUCTS = ('osm', 'routing', 'mml', 'terrain', 'search', 'digiroad', 'lipas', 'forest')  # as R2_PRODUCTS names them
+PRODUCTS = ('osm', 'routing', 'mml', 'terrain', 'search', 'digiroad', 'lipas', 'forest', 'water')  # as R2_PRODUCTS names them
 POINTERS = ('candidates/current.json', 'current.json')  # written last, in this order
 RECORD = re.compile(r'releases/[^/]+/(_upload|manifest)\.json|maintenance/[pr]-[^/]+\.json')
 BATCH = 256  # files a set of channels copies: after a channel's error only the rest of its batch goes one by one

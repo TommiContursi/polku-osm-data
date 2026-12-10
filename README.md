@@ -16,7 +16,7 @@ holds a copy of Mapterhorn's terrain ([docs/OPERATIONS.md](docs/OPERATIONS.md#te
 `https://ducksoft.fi/polku-basemap/` a monthly copy of OpenFreeMap's base map ([docs/OPERATIONS.md](docs/OPERATIONS.md#base-map)),
 `https://ducksoft.fi/polku-lipas/` a copy of LIPAS's routes and places ([docs/OPERATIONS.md](docs/OPERATIONS.md#lipas)),
 `https://ducksoft.fi/polku-forest/` the forest's kind from Syke and Copernicus ([docs/OPERATIONS.md](docs/OPERATIONS.md#forest-kind)),
-and `https://data.polkumap.com/polku-water/` the paddling router's water tiles ([docs/OPERATIONS.md](docs/OPERATIONS.md#water-tiles)).
+and `https://ducksoft.fi/polku-water/` the paddling router's water tiles ([docs/OPERATIONS.md](docs/OPERATIONS.md#water-tiles)).
 
 The repository is public so that its long builds run on GitHub's free runners. Its code
 is not open source: see [LICENSE](LICENSE). The data keeps OpenStreetMap's licence.

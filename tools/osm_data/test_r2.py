@@ -35,7 +35,8 @@ IMMUTABLE = 'public, max-age=31536000, immutable'
 WORKFLOWS = Path(__file__).resolve().parents[2] / '.github/workflows'
 # The product whose copy each workflow writes or reads, as R2_PRODUCTS names it; the base map's has none
 PRODUCTS = {'osm-data': 'osm', 'routing-data': 'routing', 'search-data': 'search', 'terrain-data': 'terrain', 'mml-data': 'mml',
-            'nls-surface': 'mml', 'digiroad-data': 'digiroad', 'lipas-data': 'lipas', 'forest-data': 'forest'}
+            'nls-surface': 'mml', 'digiroad-data': 'digiroad', 'lipas-data': 'lipas', 'forest-data': 'forest',
+            'water-data': 'water'}
 
 
 def steps(workflow):
