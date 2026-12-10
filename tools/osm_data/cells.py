@@ -19,7 +19,7 @@ from tools.osm_data.publish import require
 
 TARGET = 1 << 20
 KINDS = {(TileType.UNKNOWN, Compression.GZIP), (TileType.MVT, Compression.GZIP), (TileType.WEBP, Compression.NONE),
-         (TileType.PNG, Compression.NONE)}
+         (TileType.PNG, Compression.NONE), (TileType.UNKNOWN, Compression.NONE)}  # (the last: water.py's planes)
 KEPT = ('name', 'format', 'schema', 'attribution', 'license')  # the metadata that doesn't change from week to week
 # cells a page of the index names at most: in the largest indexes, a view's pages and the list of pages in the pointer
 # came to the fewest bytes together at 128 (Polku #1388)
@@ -76,7 +76,7 @@ def archive(path):
         reader = Reader(get_bytes)
         header = reader.header()
         require(header['min_zoom'] == header['max_zoom'] and (header['tile_type'], header['tile_compression']) in KINDS,
-                f'{path} is not a one-zoom archive of gzipped JSON or MVT, or of WebP or PNG')
+                f'{path} is not a one-zoom archive of gzipped JSON or MVT, of WebP or PNG, or of water planes')
         yield header, reader.metadata(), directory(get_bytes, header), get_bytes
 
 

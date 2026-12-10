@@ -109,9 +109,10 @@ def runs(spans):
     return out
 
 
-def extract(remote, box, z, path, metadata):
-    """The box's tiles at zoom z into a one-zoom archive at path, read back tile for tile; how many there are."""
-    found = places(remote, ids(box, z))
+def extract(remote, box, z, path, metadata, wanted=None):
+    """The box's tiles at zoom z (or the tile IDs wanted, sorted) into a one-zoom archive at path, read back tile for
+    tile; how many there are."""
+    found = places(remote, wanted or ids(box, z))
     require(found, f'No tiles at zoom {z} in {box}')
     reads = runs(found.values())
     run_of = {span: read for read in reads for span in read[2]}

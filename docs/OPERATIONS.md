@@ -232,11 +232,11 @@ anything.
 
 The data is served from `https://ducksoft.fi/polku-osm/`, `https://ducksoft.fi/polku-routing/`, `https://ducksoft.fi/polku-mml/`,
 `https://ducksoft.fi/polku-digiroad/`, `https://ducksoft.fi/polku-terrain/`, `https://ducksoft.fi/polku-basemap/`,
-`https://ducksoft.fi/polku-lipas/` and `https://ducksoft.fi/polku-forest/`.
+`https://ducksoft.fi/polku-lipas/`, `https://ducksoft.fi/polku-forest/` and `https://ducksoft.fi/polku-water/`.
 Each folder has its own `.htaccess`: [`hosting.htaccess`](../tools/osm_data/hosting.htaccess),
 installed by hand, [`routing.htaccess`](../tools/osm_data/routing.htaccess) (Routing data,
 above), [`mml.htaccess`](../tools/osm_data/mml.htaccess) in `polku-mml/` (NLS background map, below) and a copy of
-`hosting.htaccess` in `polku-digiroad/` (Digiroad, below), `polku-terrain/` (Terrain, below), `polku-basemap/` (Base map, below), `polku-lipas/` (LIPAS, below) and `polku-forest/` (Forest kind, below). They turn off listing and HTTP compression, set the MIME types, allow read-only CORS with
+`hosting.htaccess` in `polku-digiroad/` (Digiroad, below), `polku-terrain/` (Terrain, below), `polku-basemap/` (Base map, below), `polku-lipas/` (LIPAS, below), `polku-forest/` (Forest kind, below) and `polku-water/` (Water tiles, below). They turn off listing and HTTP compression, set the MIME types, allow read-only CORS with
 the Range headers exposed, cache releases as immutable and make `current.json` revalidate, which
 also covers `candidates/current.json`.
 
@@ -263,7 +263,7 @@ ranges; keep its access logs as short as its operation allows.
 ### R2
 
 **Which products are on R2:** the repository variable `R2_PRODUCTS`, a JSON list such as `["digiroad","lipas"]`, of
-`osm`, `routing`, `mml`, `terrain`, `search`, `digiroad`, `lipas` and `forest`. Every step that reads or writes a
+`osm`, `routing`, `mml`, `terrain`, `search`, `digiroad`, `lipas`, `forest` and `water`. Every step that reads or writes a
 product's copy then uses `R2_PUBLIC_URL`; `nls-surface.yml` reads the NLS copy, so it follows `mml`. Without the
 variable, all of them use the SFTP host. `R2_PUBLIC_URL` must be a repository variable too: jobs outside the
 `osm-data-production` environment read it. A product listed while `R2_PUBLIC_URL` isn't set has no address, and its jobs
@@ -516,3 +516,23 @@ fetches about 17 minutes at most (Norway's), the build about 23 (measured 2026-1
 
 Syke's data is CC BY 4.0; Copernicus's is free and open under the Copernicus data policy, the source named. Both are
 modified, as `LICENSE.txt` says.
+
+## Water tiles
+
+`water-data.yml`, weekly on Friday after Thursday's promotion of the OSM data (it reads the live release), builds the paddling router's water for Polku #2005:
+planes at zoom 13 (512 cells a tile, about 5 m) and a coarse level at zoom 10 over Finland, Sweden, Norway and
+Estonia. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#water-tiles).
+
+- **Sources:** OpenFreeMap's planet archive at zoom 14 (its `water`, `waterway` and `transportation` layers, read by
+  Range), and the live OSM release's hazards, barriers and wetlands from `data.polkumap.com/polku-osm`.
+- **build** fetches both, builds the tiles in zoom-10 blocks on every core, checks them against the grids today's
+  router drew (`water.py check`, in the run's summary) and measures the cells; it uploads nothing. **copy**, and the
+  weekly run, then upload the candidate in cells to `polku-water/`, at most 3 GiB: on R2 once `R2_PRODUCTS` names
+  `water`, else on the SFTP host.
+- **install-hosting**, once, for the SFTP host: makes `polku-water/` and puts a copy of `hosting.htaccess` in it.
+- A pull request that changes the job builds and checks the recorded places; labelled `water-build`, it builds
+  everything and uploads nothing.
+- When the map changes enough that a place falls under 99 %, and the tiles are right, record that place's grid again
+  with Polku's `tools/water_probe.py --record` and keep only its water plane, as the fixtures do.
+
+The data is © OpenStreetMap contributors (ODbL), with OpenFreeMap's tiles in OpenMapTiles' schema, in `LICENSE.txt`.

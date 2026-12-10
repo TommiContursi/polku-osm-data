@@ -1,0 +1,5 @@
+certifi==2026.10.23  # as requirements.txt
+# forest-requirements.in and shapely: the OSM job installs this file for every test
+pmtiles==3.7.0
+rasterio==1.5.2
+shapely==2.1.2

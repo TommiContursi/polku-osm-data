@@ -1,0 +1,181 @@
+name: Polku water tiles
+run-name: Water tiles / ${{ github.event_name == 'workflow_dispatch' && inputs.operation || github.event_name == 'schedule' && 'copy' || 'test' }}
+
+# The paddling router's water tiles (Polku #2005), weekly on Friday, after Thursday's promotion of the OSM data: OpenFreeMap's zoom-14
+# water and the live OSM release's hazards, barriers and wetlands, built for Finland, Sweden, Norway and Estonia,
+# checked against the grids today's router drew, and uploaded as a candidate in polku-water: to R2 once R2_PRODUCTS
+# names water, else to the SFTP host. A pull request builds and checks the recorded places; labelled water-build, it
+# builds everything and uploads nothing.
+on:
+  schedule:
+    - cron: '23 5 * * 5'
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths: [tools/osm_data/water.py, tools/osm_data/test_water.py, tools/osm_data/water-requirements.txt,
+            tools/osm_data/extract.py, tools/osm_data/basemap.py, tools/osm_data/cells.py, tools/osm_data/publish.py,
+            tools/osm_data/mml.py, tools/fixtures/water-grids/**,
+            .github/workflows/water-data.yml]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Install polku-water and its .htaccess on the SFTP host once, build and measure, or build and upload the candidate
+        type: choice
+        options: [install-hosting, build, copy]
+        default: build
+      box:
+        description: West,south,east,north in degrees; a small box tests the whole job
+        type: string
+        default: '-11.4,54.5,35.6,81.1'
+
+permissions:
+  contents: read
+
+concurrency:
+  # another label on the pull request runs nothing and cancels nothing
+  group: ${{ github.event_name == 'pull_request' && format('water-data-pr-{0}{1}', github.event.pull_request.number, github.event.action == 'labeled' && github.event.label.name != 'water-build' && '-other-label' || '') || 'water-data' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BOX: ${{ github.event_name == 'workflow_dispatch' && inputs.box || '-11.4,54.5,35.6,81.1' }}
+  COPY: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.operation == 'copy' }}
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned dependencies
+        # (the upload's test borrows the publishing tests' fake host, which needs osmium and SFTP's packages)
+        run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt
+      - name: Unit tests
+        run: python -m unittest tools.osm_data.test_water
+      - name: Build the recorded places
+        run: |
+          python tools/osm_data/water.py fetch --places
+          python tools/osm_data/water.py fetch-osm
+          python tools/osm_data/water.py places release
+          ls -l release
+      - name: Check them against today's grids
+        shell: bash  # with pipefail
+        run: python tools/osm_data/water.py check release | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.operation != 'install-hosting' || contains(github.event.pull_request.labels.*.name, 'water-build') && (github.event.action != 'labeled' || github.event.label.name == 'water-build')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt
+      - name: Fetch the sources
+        run: |
+          df -h .
+          python tools/osm_data/water.py fetch-osm
+          /usr/bin/time -v python tools/osm_data/water.py fetch --box "$BOX" 2> time.txt || { cat time.txt; exit 1; }
+          grep -E 'Elapsed|Maximum resident' time.txt
+          du -sb water-sources/*
+      - name: Build the tiles and the release
+        run: |
+          nproc
+          /usr/bin/time -v python tools/osm_data/water.py build release --box "$BOX" 2> time.txt || { cat time.txt; exit 1; }
+          grep -E 'Elapsed|Maximum resident' time.txt
+          ls -l release
+          du -sb release
+          df -h .
+      - name: Check against today's grids
+        shell: bash  # with pipefail
+        run: python tools/osm_data/water.py check release | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Measure the cells
+        if: env.COPY != 'true'  # (cutting the cells takes about 27 minutes, and the upload cuts them again)
+        shell: bash  # with pipefail
+        run: |
+          python - <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          from tools.osm_data import cells
+          for z in (10, 13):
+              path = Path(f'release/water-{z}.pmtiles')
+              index = cells.index(path)[0]  # (the index; its pages are [1])
+              total = sum(row[3] for row in index['cells'])
+              print(f"- zoom {z}: {path.stat().st_size:,} bytes, {len(index['cells'])} cells, {total:,} bytes in cells")
+          print('- manifest:', json.dumps({k: v['tiles'] for k, v in json.loads(Path('release/manifest.json').read_text())['datasets'].items()}))
+          EOF
+      - if: env.COPY == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: water-release
+          path: release/
+          compression-level: 0
+          retention-days: 3
+
+  host:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'install-hosting'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: osm-data-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt -r tools/osm_data/sftp-requirements.txt
+      - name: Put polku-water and its .htaccess in place once
+        env:
+          OSM_FTP_HOST: ${{ secrets.OSM_FTP_HOST }}
+          OSM_FTP_USER: ${{ secrets.OSM_FTP_USER }}
+          OSM_FTP_PASSWORD: ${{ secrets.OSM_FTP_PASSWORD }}
+          OSM_SFTP_HOST_KEY_SHA256: ${{ secrets.OSM_SFTP_HOST_KEY_SHA256 }}
+          OSM_FTP_ROOT: ${{ vars.OSM_FTP_ROOT }}
+          OSM_PUBLIC_URL: ${{ vars.OSM_PUBLIC_URL }}
+        run: python tools/osm_data/water.py install-hosting
+
+  copy:
+    needs: build
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.operation == 'copy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: osm-data-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: water-release
+          path: release
+      - name: Upload the release in cells and name the candidate
+        env:
+          OSM_ALLOW_PUBLISH: 'true'
+          OSM_CELLS: 'true'
+          OSM_FTP_HOST: ${{ secrets.OSM_FTP_HOST }}
+          OSM_FTP_USER: ${{ secrets.OSM_FTP_USER }}
+          OSM_FTP_PASSWORD: ${{ secrets.OSM_FTP_PASSWORD }}
+          OSM_SFTP_HOST_KEY_SHA256: ${{ secrets.OSM_SFTP_HOST_KEY_SHA256 }}
+          OSM_FTP_ROOT: ${{ vars.OSM_FTP_ROOT }}
+          OSM_PUBLIC_URL: ${{ vars[contains(fromJSON(vars.R2_PRODUCTS || '[]'), 'water') && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python tools/osm_data/water.py upload release
