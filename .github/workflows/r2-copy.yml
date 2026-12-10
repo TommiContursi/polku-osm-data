@@ -8,7 +8,7 @@ on:
       product:
         description: Start it only when no run of the product is running or waiting; a newer run cancels a waiting one
         type: choice
-        options: [osm, routing, mml, terrain, search, digiroad, lipas, forest]
+        options: [osm, routing, mml, terrain, search, digiroad, lipas, forest, water]
         required: true
 
 permissions:
