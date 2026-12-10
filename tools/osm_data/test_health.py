@@ -17,7 +17,14 @@ class HealthTests(unittest.TestCase):
         self.root=Path(self.tmp.name);self.release=self.root/'release';self.release.mkdir()
         self.m=manifest('new');(self.release/'manifest.json').write_bytes(encoded(self.m))
         self.saved=self.release/'rollback-test.json';self.saved.write_bytes(encoded(pointer(manifest('old'))))
-        self.env=patch.dict(os.environ,{'OSM_PUBLIC_URL':'https://data.example/polku-osm'});self.env.start();self.addCleanup(self.env.stop)
+        self.env=patch.dict(os.environ,{'OSM_PUBLIC_URL':'https://data.example/polku-osm','POLKU_URL':'http://127.0.0.1:8765/'});self.env.start();self.addCleanup(self.env.stop)
+
+    def test_no_polku_url_stops_before_the_browser(self):
+        # polkumap.com publishes the app bundled, without the modules the checks import: the caller names a checkout's server
+        del os.environ['POLKU_URL']
+        with patch.object(health.p,'check',return_value=pointer(self.m)),patch.object(health.subprocess,'run') as browser:
+            with self.assertRaisesRegex(ValueError,'POLKU_URL'): health.verify(self.root/'out')
+        browser.assert_not_called()
 
     def test_daily_browser_failure_reports_without_a_rollback(self):
         with patch.object(health.p,'check',return_value=pointer(self.m)),patch.object(health.subprocess,'run',side_effect=RuntimeError('browser failed')),patch.object(health.p,'rollback') as rollback:
