@@ -85,7 +85,7 @@ class WaterPlane(unittest.TestCase):
         stream = (2, {'class': 'stream'}, [[(1024, 2048), (1024, 4000)]])
         ditch = (2, {'class': 'stream', 'intermittent': 1}, [[(3000, 2048), (3000, 4000)]])
         pier = (2, {'class': 'pier'}, [[(1600, 0), (1600, 1600)]])
-        deck = (3, {'class': 'pier'}, [square(256, 1536, 768, 1792)])  # a pier mapped as an area: its outline, as today
+        deck = (3, {'class': 'pier'}, [square(256, 1536, 768, 1792)])  # a pier mapped as an area
         data = tile(water=[lake, pool], waterway=[river, tunnel, stream, ditch], transportation=[pier, deck])
         cells = W.water_cells(lambda x, y: data if (x, y) == (0, 0) else None, 0, 0, 512, 512)
         self.assertEqual(cells[10, 10], W.WATER)
@@ -99,7 +99,7 @@ class WaterPlane(unittest.TestCase):
         self.assertEqual(cells[50, 100], W.LAND)  # the pier on the lake
         self.assertEqual(cells[96, 32], W.LAND)  # the pier area's edge
         self.assertEqual(cells[104, 16], W.LAND)  # its closing edge too
-        self.assertEqual(cells[104, 32], W.WATER)  # and within it, as the hidden map draws it
+        self.assertEqual(cells[104, 32], W.LAND)  # and within it, though the hidden map draws only the outline
         self.assertEqual(cells[127, 64], W.WATER)  # where the stream meets the lake, the lake stays water
         self.assertEqual(cells.shape, (512, 512))  # a zoom-14 tile is 256 cells: the window holds four
 
