@@ -15,7 +15,8 @@ Digiroad's busy roads, paved roads, private roads and speed limits
 holds a copy of Mapterhorn's terrain ([docs/OPERATIONS.md](docs/OPERATIONS.md#terrain)),
 `https://ducksoft.fi/polku-basemap/` a monthly copy of OpenFreeMap's base map ([docs/OPERATIONS.md](docs/OPERATIONS.md#base-map)),
 `https://ducksoft.fi/polku-lipas/` a copy of LIPAS's routes and places ([docs/OPERATIONS.md](docs/OPERATIONS.md#lipas)),
-and `https://ducksoft.fi/polku-forest/` the forest's kind from Syke and Copernicus ([docs/OPERATIONS.md](docs/OPERATIONS.md#forest-kind)).
+`https://ducksoft.fi/polku-forest/` the forest's kind from Syke and Copernicus ([docs/OPERATIONS.md](docs/OPERATIONS.md#forest-kind)),
+and `https://data.polkumap.com/polku-water/` the paddling router's water tiles ([docs/OPERATIONS.md](docs/OPERATIONS.md#water-tiles)).
 
 The repository is public so that its long builds run on GitHub's free runners. Its code
 is not open source: see [LICENSE](LICENSE). The data keeps OpenStreetMap's licence.
@@ -35,6 +36,7 @@ Badges show the latest run on `main`. A run by hand or on a schedule only change
 | Digiroad | [![Digiroad build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/digiroad-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/digiroad-data.yml) | by hand | — |  |
 | LIPAS | [![LIPAS build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/lipas-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/lipas-data.yml) | weekly (Wed) | [![LIPAS promotion](https://github.com/TommiContursi/Polku/actions/workflows/lipas-promote.yml/badge.svg?branch=main)](https://github.com/TommiContursi/Polku/actions/workflows/lipas-promote.yml) | by hand |
 | Forest kind | [![Forest kind build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/forest-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/forest-data.yml) | by hand | — |  |
+| Water tiles | [![Water tiles build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-data.yml) | Tue | — |  |
 | Alerts | [![Alerts build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/osm-data-alerts.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/osm-data-alerts.yml) | after a failed OSM or routing run | — |  |
 
 Schedules are in each workflow. Polku's badges show only while Polku is public.
@@ -91,6 +93,7 @@ cd tools/osm_data
 uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header requirements.in -o requirements.txt
 uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header sftp-requirements.in -o sftp-requirements.txt
 uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header r2-requirements.in -o r2-requirements.txt
+uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header water-requirements.in -o water-requirements.txt
 ```
 
 Building, the host's configuration, recovery and retention are in

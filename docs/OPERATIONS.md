@@ -516,3 +516,19 @@ fetches about 17 minutes at most (Norway's), the build about 23 (measured 2026-1
 
 Syke's data is CC BY 4.0; Copernicus's is free and open under the Copernicus data policy, the source named. Both are
 modified, as `LICENSE.txt` says.
+
+## Water tiles
+
+`water-data.yml`, weekly on Tuesday after Monday's OSM build, builds the paddling router's water for Polku #2005:
+planes at zoom 13 (512 cells a tile, about 5 m) and a coarse level at zoom 10 over Finland, Sweden, Norway and
+Estonia. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#water-tiles).
+
+- **Sources:** OpenFreeMap's planet archive at zoom 14 (its `water`, `waterway` and `transportation` layers, read by
+  Range), and the live OSM release's hazards, barriers and wetlands from `data.polkumap.com/polku-osm`.
+- **build** fetches both, builds the tiles in zoom-10 blocks on every core, checks them against the grids today's
+  router drew (`water.py check`, in the run's summary) and measures the cells; it uploads nothing. **copy**, and the
+  weekly run, then upload the candidate in cells to R2's `polku-water/`, at most 3 GiB; it has no SFTP copy.
+- A pull request that changes the job builds and checks the recorded places; labelled `water-build`, it builds
+  everything and uploads nothing.
+
+The data is © OpenStreetMap contributors (ODbL), with OpenFreeMap's tiles in OpenMapTiles' schema, in `LICENSE.txt`.
