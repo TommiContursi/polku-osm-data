@@ -13,7 +13,9 @@ import numpy as np
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 
-from tools.osm_data import cells, water as W
+from tools.osm_data import cells, publish, water as W
+from tools.osm_data.test_publish import ENV
+from tools.osm_data.test_routing import SITE, RoutingHost
 
 
 
@@ -83,7 +85,7 @@ class WaterPlane(unittest.TestCase):
         stream = (2, {'class': 'stream'}, [[(1024, 2048), (1024, 4000)]])
         ditch = (2, {'class': 'stream', 'intermittent': 1}, [[(3000, 2048), (3000, 4000)]])
         pier = (2, {'class': 'pier'}, [[(1600, 0), (1600, 1600)]])
-        deck = (3, {'class': 'pier'}, [square(256, 1536, 768, 1792)])  # a pier mapped as an area, on the lake
+        deck = (3, {'class': 'pier'}, [square(256, 1536, 768, 1792)])  # a pier mapped as an area: its outline, as today
         data = tile(water=[lake, pool], waterway=[river, tunnel, stream, ditch], transportation=[pier, deck])
         cells = W.water_cells(lambda x, y: data if (x, y) == (0, 0) else None, 0, 0, 512, 512)
         self.assertEqual(cells[10, 10], W.WATER)
@@ -95,7 +97,8 @@ class WaterPlane(unittest.TestCase):
         self.assertEqual(cells[200, 64], W.STREAM)
         self.assertEqual(cells[200, 187], W.LAND)  # an intermittent stream
         self.assertEqual(cells[50, 100], W.LAND)  # the pier on the lake
-        self.assertEqual(cells[104, 32], W.LAND)  # inside the pier's area, not only its outline
+        self.assertEqual(cells[96, 32], W.LAND)  # the pier area's edge
+        self.assertEqual(cells[104, 32], W.WATER)  # and within it, as the hidden map draws it
         self.assertEqual(cells[127, 64], W.WATER)  # where the stream meets the lake, the lake stays water
         self.assertEqual(cells.shape, (512, 512))  # a zoom-14 tile is 256 cells: the window holds four
 
@@ -291,8 +294,16 @@ class Build(unittest.TestCase):
             record('wrong', 1 - (water != W.LAND), x10 * 8)  # land and water swapped
             with self.assertRaisesRegex(ValueError, 'wrong'):
                 W.check(Path(work) / 'release', grids)
-            for z in (10, 13):  # the upload cuts each archive into cells
-                self.assertGreater(sum(row[3] for row in cells.index(Path(work) / 'release' / f'water-{z}.pmtiles')[0]['cells']), 0)
+            host = RoutingHost()  # the upload, in cells, to a host with polku-water installed
+            host.dirs.add(SITE + '/polku-water')
+            host.files[SITE + '/polku-water/.htaccess'] = b'installed'
+            with patch.dict('os.environ', ENV | {'OSM_CELLS': 'true'}, clear=True), \
+                    patch.object(publish, 'open_sftp', host.ftp), patch.object(publish.urllib.request, 'urlopen', host.http):
+                publish.require_covers(W.FOLDER, publish.validate(json.loads((Path(work) / 'release' / 'manifest.json').read_bytes())))
+                publish.upload(Path(work) / 'release', folder=W.FOLDER, budget=W.BUDGET)
+                uploaded = json.loads(host.files[SITE + '/polku-water/candidates/current.json'])
+            self.assertEqual(sorted(uploaded['datasets']), ['water-10', 'water-13'])
+            self.assertEqual({d['format'] for d in uploaded['datasets'].values()}, {publish.CELLS})
 
 
 class FetchOSM(unittest.TestCase):

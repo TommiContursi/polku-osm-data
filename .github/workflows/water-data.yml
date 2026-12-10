@@ -1,14 +1,14 @@
 name: Polku water tiles
 run-name: Water tiles / ${{ github.event_name == 'workflow_dispatch' && inputs.operation || github.event_name == 'schedule' && 'copy' || 'test' }}
 
-# The paddling router's water tiles (Polku #2005), weekly on Tuesday after Monday's OSM build: OpenFreeMap's zoom-14
+# The paddling router's water tiles (Polku #2005), weekly on Friday, after Thursday's promotion of the OSM data: OpenFreeMap's zoom-14
 # water and the live OSM release's hazards, barriers and wetlands, built for Finland, Sweden, Norway and Estonia,
 # checked against the grids today's router drew, and uploaded as a candidate in polku-water: to R2 once R2_PRODUCTS
 # names water, else to the SFTP host. A pull request builds and checks the recorded places; labelled water-build, it
 # builds everything and uploads nothing.
 on:
   schedule:
-    - cron: '23 5 * * 2'
+    - cron: '23 5 * * 5'
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths: [tools/osm_data/water.py, tools/osm_data/test_water.py, tools/osm_data/water-requirements.txt,

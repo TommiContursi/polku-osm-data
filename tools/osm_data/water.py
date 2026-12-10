@@ -173,7 +173,7 @@ def water_cells(get, x0, y0, width, height):
     """The water plane over cells [x0, x0 + width) × [y0, y0 + height) of zoom 13 from the zoom-14 vector tiles under
     it (`get(x, y)`: a tile's bytes, or None where there is none): land, water and streams, as js/water.js's
     waterStyle() draws them. A zoom-14 tile is 256 cells a side."""
-    fills, rivers, streams, piers, decks = [], [], [], [], []
+    fills, rivers, streams, piers = [], [], [], []
     s = 256 / EXTENT
     for ty in range(y0 // 256, (y0 + height - 1) // 256 + 1):
         for tx in range(x0 // 256, (x0 + width - 1) // 256 + 1):
@@ -195,9 +195,7 @@ def water_cells(get, x0, y0, width, height):
                     streams.extend(at(line) for line in lines)
             for kind, props, lines in layers['transportation']:
                 if props.get('class') == 'pier':
-                    piers.extend(at(line) for line in lines)  # (a line, or an area's rings, as MapLibre strokes both)
-                    if kind == 3:
-                        decks.extend(polygons([at(r) for r in lines]))  # and the area itself: a pier is no way through
+                    piers.extend(at(line) for line in lines)  # (a line, or an area's rings: MapLibre strokes both)
     shape = (height, width)
     out = np.zeros(shape, np.uint8)
     shapes = [(g, WATER) for g in fills] + [(g, WATER) for g in [band(rivers, 3)] if g is not None]
@@ -207,7 +205,7 @@ def water_cells(get, x0, y0, width, height):
         s = rasterize([(band(streams, 2), 1)], shape, dtype='uint8')
         out[(s == 1) & (out == LAND)] = STREAM  # (the hidden map draws a stream over a lake too: here the lake stays)
     if piers:
-        out[rasterize([(band(piers, 2), 1)] + [(g, 1) for g in decks], shape, dtype='uint8') == 1] = LAND
+        out[rasterize([(band(piers, 2), 1)], shape, dtype='uint8') == 1] = LAND
     return out
 
 

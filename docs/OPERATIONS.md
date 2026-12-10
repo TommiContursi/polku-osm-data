@@ -519,7 +519,7 @@ modified, as `LICENSE.txt` says.
 
 ## Water tiles
 
-`water-data.yml`, weekly on Tuesday after Monday's OSM build, builds the paddling router's water for Polku #2005:
+`water-data.yml`, weekly on Friday after Thursday's promotion of the OSM data (it reads the live release), builds the paddling router's water for Polku #2005:
 planes at zoom 13 (512 cells a tile, about 5 m) and a coarse level at zoom 10 over Finland, Sweden, Norway and
 Estonia. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#water-tiles).
 
@@ -532,5 +532,7 @@ Estonia. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md
 - **install-hosting**, once, for the SFTP host: makes `polku-water/` and puts a copy of `hosting.htaccess` in it.
 - A pull request that changes the job builds and checks the recorded places; labelled `water-build`, it builds
   everything and uploads nothing.
+- When the map changes enough that a place falls under 99 %, and the tiles are right, record that place's grid again
+  with Polku's `tools/water_probe.py --record` and keep only its water plane, as the fixtures do.
 
 The data is © OpenStreetMap contributors (ODbL), with OpenFreeMap's tiles in OpenMapTiles' schema, in `LICENSE.txt`.
