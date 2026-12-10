@@ -12,7 +12,7 @@ import numpy as np
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 
-from tools.osm_data import water as W
+from tools.osm_data import cells, water as W
 
 
 
@@ -267,6 +267,8 @@ class Build(unittest.TestCase):
             self.assertEqual(W.covered(coverage, 'osm'), W.NONE)  # no OSM data was given: not looked at
             self.assertEqual(W.covered(coverage, 'openfreemap'), W.WHOLE)
             self.assertIn('water', planes)
+            for z in (10, 13):  # the upload cuts each archive into cells
+                self.assertGreater(sum(row[3] for row in cells.index(Path(work) / 'release' / f'water-{z}.pmtiles')[0]['cells']), 0)
 
 
 if __name__ == '__main__':

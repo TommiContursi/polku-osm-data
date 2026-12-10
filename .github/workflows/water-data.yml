@@ -11,7 +11,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths: [tools/osm_data/water.py, tools/osm_data/test_water.py, tools/osm_data/water-requirements.txt,
-            tools/osm_data/extract.py, tools/osm_data/basemap.py, tools/fixtures/water-grids/**,
+            tools/osm_data/extract.py, tools/osm_data/basemap.py, tools/osm_data/cells.py, tools/fixtures/water-grids/**,
             .github/workflows/water-data.yml]
   workflow_dispatch:
     inputs:
