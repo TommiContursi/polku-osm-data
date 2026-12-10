@@ -172,7 +172,7 @@ def water_cells(get, x0, y0, width, height):
     """The water plane over cells [x0, x0 + width) × [y0, y0 + height) of zoom 13 from the zoom-14 vector tiles under
     it (`get(x, y)`: a tile's bytes, or None where there is none): land, water and streams, as js/water.js's
     waterStyle() draws them. A zoom-14 tile is 256 cells a side."""
-    fills, rivers, streams, piers = [], [], [], []
+    fills, rivers, streams, piers, decks = [], [], [], [], []
     s = 256 / EXTENT
     for ty in range(y0 // 256, (y0 + height - 1) // 256 + 1):
         for tx in range(x0 // 256, (x0 + width - 1) // 256 + 1):
@@ -193,8 +193,10 @@ def water_cells(get, x0, y0, width, height):
                 elif props.get('class') == 'stream' and props.get('intermittent') != 1:
                     streams.extend(at(line) for line in lines)
             for kind, props, lines in layers['transportation']:
-                if kind == 2 and props.get('class') == 'pier':
-                    piers.extend(at(line) for line in lines)
+                if props.get('class') == 'pier':
+                    piers.extend(at(line) for line in lines)  # (a line, or an area's rings, as MapLibre strokes both)
+                    if kind == 3:
+                        decks.extend(polygons([at(r) for r in lines]))  # and the area itself: a pier is no way through
     shape = (height, width)
     out = np.zeros(shape, np.uint8)
     shapes = [(g, WATER) for g in fills] + [(g, WATER) for g in [band(rivers, 3)] if g is not None]
@@ -204,7 +206,7 @@ def water_cells(get, x0, y0, width, height):
         s = rasterize([(band(streams, 2), 1)], shape, dtype='uint8')
         out[(s == 1) & (out == LAND)] = STREAM  # (the hidden map draws a stream over a lake too: here the lake stays)
     if piers:
-        out[rasterize([(band(piers, 2), 1)], shape, dtype='uint8') == 1] = LAND
+        out[rasterize([(band(piers, 2), 1)] + [(g, 1) for g in decks], shape, dtype='uint8') == 1] = LAND
     return out
 
 
@@ -359,10 +361,9 @@ def reed_shapes(found):
                 out.append(evenodd(rings))
         elif el['type'] == 'relation':
             ways = [m for m in el.get('members', []) if m.get('type') == 'way']
-            rings = stitch([line_of(m) for m in ways if m.get('role') != 'inner'])
-            rings += stitch([line_of(m) for m in ways if m.get('role') == 'inner'])
-            if rings:
-                out.append(evenodd(rings))
+            outers = stitch([line_of(m) for m in ways if m.get('role') != 'inner'])
+            if outers:
+                out.append(evenodd(outers + stitch([line_of(m) for m in ways if m.get('role') == 'inner'])))
     return [s for s in out if s is not None and not s.is_empty]
 
 
@@ -370,8 +371,8 @@ def chord(get, x, y, metres=BARRIER_M):
     """A river barrier at a point, as js/water-search.js's riverChord() draws it: a disc, and the narrowest line
     across the river within CHORD_M either way, bank to bank, metres wide."""
     shapes = [disc(x, y, metres)]
-    far = cells(CHORD_M, y)
-    half = int(far) + 8
+    far, snap = cells(CHORD_M, y), math.ceil(cells(20, y))
+    half = int(far) + snap + 2  # (a reach from a snapped point stays in the window, up to Svalbard)
     x0, y0 = int(x) - half, int(y) - half
     water = water_cells(get, x0, y0, 2 * half, 2 * half) != LAND
     u, v = x - x0, y - y0
@@ -392,7 +393,6 @@ def chord(get, x, y, metres=BARRIER_M):
         return best
 
     cu, cv = u, v
-    snap = math.ceil(cells(20, y))
     if clearance(cu, cv, 3) < 3:
         best = (0, math.inf)
         for b in range(max(0, math.floor(v - snap)), min(n - 1, math.ceil(v + snap)) + 1):
@@ -681,9 +681,10 @@ PRODUCTS = ('hazards', 'barriers', 'wetlands')
 
 def fetch_osm(base=OSM):
     """The live OSM release's hazards, barriers and wetlands, each country's cells into SOURCES/osm/<country>/<kind>/,
-    and its manifest's release and coverage into SOURCES/osm/release.json."""
+    and the release's name and the countries it has all three for (the ones its planes say were looked at) into
+    SOURCES/osm/release.json."""
     manifest = json.loads(publish.get(f'{base}/current.json'))
-    folder, count = SOURCES / 'osm', 0
+    folder, count, seen = SOURCES / 'osm', 0, set()
     for dataset in manifest['datasets'].values():
         if dataset.get('kind') not in PRODUCTS:
             continue
@@ -696,16 +697,20 @@ def fetch_osm(base=OSM):
             require(hashlib.sha256(body).hexdigest() == cell["sha256"], f"{cell['path']} differs from its index")
             (out / f"{cell['sha256']}.pmtiles").write_bytes(body)
             count += 1
-    (folder / 'release.json').write_text(json.dumps({'release': manifest['release'], 'url': f'{base}/current.json'}))
-    print(f"{count} cells of OSM release {manifest['release']}", flush=True)
+            seen.add((dataset['country'], dataset['kind']))
+    countries = sorted(c for c in COUNTRIES if all((c, kind) in seen for kind in PRODUCTS))
+    require(countries, f"No country has all of {', '.join(PRODUCTS)} in OSM release {manifest['release']}")
+    (folder / 'release.json').write_text(json.dumps({'release': manifest['release'], 'url': f'{base}/current.json',
+                                                     'countries': countries}))
+    print(f"{count} cells of OSM release {manifest['release']}, all of it for {', '.join(countries)}", flush=True)
 
 
 def osm_shapes(folder=None):
     """The planes' shapes from the OSM release's cells in folder (SOURCES/osm/), the barriers' points, and the
-    release's name, or None where there is none."""
+    release's record (its name and its countries), or None where there is none."""
     folder = Path(folder or SOURCES / 'osm')
     found = {kind: sorted(folder.glob(f'*/{kind}/*.pmtiles')) for kind in PRODUCTS}
-    release = json.loads((folder / 'release.json').read_text())['release'] if (folder / 'release.json').exists() else None
+    release = json.loads((folder / 'release.json').read_text()) if (folder / 'release.json').exists() else None
     clear, rapids = hazard_shapes(elements(found['hazards']))
     points, barrier, locks, portage = barrier_shapes(elements(found['barriers']))
     reeds = reed_shapes(elements(found['wetlands']))
@@ -729,7 +734,7 @@ def make(output, cover, now=None):
     shapes, points, release = osm_shapes()
     built = set(found)
     points = [p for p in points if (int(p[0] // (SIZE * 8)), int(p[1] // (SIZE * 8))) in built]
-    level = levels(found, outlines()) if release else {}  # (no OSM data: its planes weren't looked at)
+    level = levels(found, outlines(release['countries'])) if release else {}  # (no OSM data: its planes weren't looked at)
     open_state(ofm, {}, {})
     with FORK.Pool(os.cpu_count()) as pool:
         for k, drawn in enumerate(pool.imap_unordered(chord_job, points, 64), 1):
@@ -830,7 +835,7 @@ def joined(water, a, b):
 def check(release, folder=FIXTURES / 'water-grids'):
     """Each recorded place inside the release's bounds: its window's cells agree with today's grid on water at least AGREE of
     the time (each of today's cells read at its middle), and the leg's ends are joined by water in the tiles at 5 m
-    wherever today's grid joins them. Printed as Markdown; RuntimeError if a place fails."""
+    wherever today's grid joins them. Printed as Markdown; ValueError if a place fails."""
     reader = Local(Path(release) / f'water-{Z}.pmtiles')
     bounds = json.loads((Path(release) / 'manifest.json').read_text())['bounds']
     print('| Place | Today\'s cells | Agree | Water today | Water here | Joined today | Joined here |')

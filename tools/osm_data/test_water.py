@@ -83,7 +83,8 @@ class WaterPlane(unittest.TestCase):
         stream = (2, {'class': 'stream'}, [[(1024, 2048), (1024, 4000)]])
         ditch = (2, {'class': 'stream', 'intermittent': 1}, [[(3000, 2048), (3000, 4000)]])
         pier = (2, {'class': 'pier'}, [[(1600, 0), (1600, 1600)]])
-        data = tile(water=[lake, pool], waterway=[river, tunnel, stream, ditch], transportation=[pier])
+        deck = (3, {'class': 'pier'}, [square(256, 1536, 768, 1792)])  # a pier mapped as an area, on the lake
+        data = tile(water=[lake, pool], waterway=[river, tunnel, stream, ditch], transportation=[pier, deck])
         cells = W.water_cells(lambda x, y: data if (x, y) == (0, 0) else None, 0, 0, 512, 512)
         self.assertEqual(cells[10, 10], W.WATER)
         self.assertEqual(cells[48, 48], W.LAND)  # the island
@@ -94,6 +95,7 @@ class WaterPlane(unittest.TestCase):
         self.assertEqual(cells[200, 64], W.STREAM)
         self.assertEqual(cells[200, 187], W.LAND)  # an intermittent stream
         self.assertEqual(cells[50, 100], W.LAND)  # the pier on the lake
+        self.assertEqual(cells[104, 32], W.LAND)  # inside the pier's area, not only its outline
         self.assertEqual(cells[127, 64], W.WATER)  # where the stream meets the lake, the lake stays water
         self.assertEqual(cells.shape, (512, 512))  # a zoom-14 tile is 256 cells: the window holds four
 
@@ -156,7 +158,9 @@ class Shapes(unittest.TestCase):
              'members': [{'type': 'way', 'role': 'outer', 'geometry': half[0]},
                          {'type': 'way', 'role': 'outer', 'geometry': half[1]},
                          {'type': 'way', 'role': 'inner', 'geometry': geometry(inner)}]},
-            {'type': 'way', 'id': 4, 'tags': {'wetland': 'marsh'}, 'geometry': geometry(outer)}])
+            {'type': 'way', 'id': 4, 'tags': {'wetland': 'marsh'}, 'geometry': geometry(outer)},
+            {'type': 'relation', 'id': 5, 'tags': {'wetland': 'reedbed'},  # inner rings alone: nothing, as in the app
+             'members': [{'type': 'way', 'role': 'inner', 'geometry': geometry(inner)}]}])
         self.assertEqual(len(found), 3)
         hole = W.shapely.Point(*W.world(22.005, 60.005))
         self.assertFalse(found[0].contains(hole))
@@ -246,7 +250,7 @@ class Build(unittest.TestCase):
         lake = tile(water=[(3, {'class': 'lake'}, [square(-64, 2048, 4160, 4160)])],
                     waterway=[(2, {'class': 'river'}, [[(2048, 0), (2048, 2048)]])])
         land = tile(transportation=[(2, {'class': 'track'}, [[(0, 0), (9, 9)]])])
-        x10, y10 = 584, 300  # a zoom-10 block in southern Finland
+        x10, y10 = 584, 290  # a zoom-10 block wholly in Finland, by Lahti
         with tempfile.TemporaryDirectory() as work:
             sources = Path(work) / 'water-sources'
             sources.mkdir()
@@ -258,6 +262,8 @@ class Build(unittest.TestCase):
                                  'min_lon_e7': 0, 'min_lat_e7': 0, 'max_lon_e7': 0, 'max_lat_e7': 0}, {})
             (sources / 'ofm-14.json').write_text(json.dumps({'version': 'test'}))
             cover = W.shapely.box(x10 * 4096 + 10, y10 * 4096 + 10, x10 * 4096 + 20, y10 * 4096 + 20)
+            (sources / 'osm').mkdir()  # an OSM release with all of Finland's products, and nothing in this block
+            (sources / 'osm' / 'release.json').write_text(json.dumps({'release': 'test', 'countries': ['finland']}))
             with patch.object(W, 'SOURCES', sources):
                 manifest = W.make(Path(work) / 'release', cover)
             self.assertEqual(manifest['datasets']['water-13']['tiles'], 64)
@@ -265,7 +271,7 @@ class Build(unittest.TestCase):
             self.assertEqual(manifest['license'], 'ODbL')
             reader = W.Local(Path(work) / 'release' / 'water-13.pmtiles')
             coverage, planes = W.decode(reader.get(13, x10 * 8, y10 * 8))
-            self.assertEqual(W.covered(coverage, 'osm'), W.NONE)  # no OSM data was given: not looked at
+            self.assertEqual(W.covered(coverage, 'osm'), W.WHOLE)  # looked at, and nothing found
             self.assertEqual(W.covered(coverage, 'openfreemap'), W.WHOLE)
             self.assertIn('water', planes)
             water = planes['water']
