@@ -96,6 +96,7 @@ jobs:
         shell: bash  # with pipefail
         run: python tools/osm_data/water.py check release | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Measure the cells
+        if: env.COPY != 'true'  # (cutting the cells takes about 27 minutes, and the upload cuts them again)
         shell: bash  # with pipefail
         run: |
           python - <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
