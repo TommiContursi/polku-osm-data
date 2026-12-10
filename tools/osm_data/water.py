@@ -828,10 +828,11 @@ def joined(water, a, b):
 
 
 def check(release, folder=FIXTURES / 'water-grids'):
-    """Each recorded place inside the release: its window's cells agree with today's grid on water at least AGREE of
+    """Each recorded place inside the release's bounds: its window's cells agree with today's grid on water at least AGREE of
     the time (each of today's cells read at its middle), and the leg's ends are joined by water in the tiles at 5 m
     wherever today's grid joins them. Printed as Markdown; RuntimeError if a place fails."""
     reader = Local(Path(release) / f'water-{Z}.pmtiles')
+    bounds = json.loads((Path(release) / 'manifest.json').read_text())['bounds']
     print('| Place | Today\'s cells | Agree | Water today | Water here | Joined today | Joined here |')
     print('|---|---|---|---|---|---|---|')
     failed, seen = [], 0
@@ -840,7 +841,11 @@ def check(release, folder=FIXTURES / 'water-grids'):
         mx0, my0, mx1, my1 = (v * CELLS for v in head['merc'])
         tx0, ty0, tx1, ty1 = int(mx0 // SIZE), int(my0 // SIZE), int(mx1 // SIZE), int(my1 // SIZE)
         here = mosaic(reader, tx0, ty0, tx1, ty1)
-        if here is None:
+        if here is None:  # a place outside the release is left out; one inside it with tiles missing fails
+            lon, lat, (w, s, e, n) = (mx0 + mx1) / 2 / CELLS * 360 - 180, latitude((my0 + my1) / 2), bounds
+            inside = w <= lon <= e and s <= lat <= n  # (the window's middle)
+            print(f"| {head['place']} | {'tiles missing' if inside else 'outside the release'} | | | | | |")
+            failed += [head['place']] if inside else []
             continue
         seen += 1
         H, W = today.shape

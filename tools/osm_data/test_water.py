@@ -3,6 +3,7 @@ format and its coarse level, on small synthetic tiles."""
 
 import gzip
 import json
+import struct
 from pathlib import Path
 import tempfile
 import unittest
@@ -267,6 +268,23 @@ class Build(unittest.TestCase):
             self.assertEqual(W.covered(coverage, 'osm'), W.NONE)  # no OSM data was given: not looked at
             self.assertEqual(W.covered(coverage, 'openfreemap'), W.WHOLE)
             self.assertIn('water', planes)
+            water = planes['water']
+            ys, xs = np.nonzero(water == W.WATER)
+            ends = [((x10 * 8 * 512 + xs[k] + 0.5) / W.CELLS * 360 - 180, W.latitude(y10 * 8 * 512 + ys[k] + 0.5))
+                    for k in (0, -1)]
+            grids = Path(work) / 'grids'
+            grids.mkdir()
+            record = lambda name, plane, x: (grids / f'{name}.bin.gz').write_bytes(gzip.compress(
+                (lambda head: struct.pack('<I', len(head)) + head + plane.astype(np.uint8).tobytes())(json.dumps({
+                    'W': 512, 'H': 512, 'res': 5, 'place': name, 'from': ends[0], 'to': ends[1],
+                    'merc': [x * 512 / W.CELLS, y10 * 8 * 512 / W.CELLS, (x + 1) * 512 / W.CELLS, (y10 * 8 + 1) * 512 / W.CELLS],
+                    'planes': {'type': [0, 512 * 512]}}).encode())))
+            record('same', water, x10 * 8)
+            record('far', water, 0)  # a window at the antimeridian, outside the release
+            W.check(Path(work) / 'release', grids)
+            record('wrong', 1 - (water != W.LAND), x10 * 8)  # land and water swapped
+            with self.assertRaisesRegex(ValueError, 'wrong'):
+                W.check(Path(work) / 'release', grids)
             for z in (10, 13):  # the upload cuts each archive into cells
                 self.assertGreater(sum(row[3] for row in cells.index(Path(work) / 'release' / f'water-{z}.pmtiles')[0]['cells']), 0)
 
