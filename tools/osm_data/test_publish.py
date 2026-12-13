@@ -1532,6 +1532,18 @@ class CellsTests(unittest.TestCase):
         index, = publish.indexes(hosted)
         return publish.cells_of(self.host.files[ROOT + '/' + publish.place(hosted['release'], index)], index)
 
+    def test_the_trail_tiles_index_has_smaller_pages(self):
+        sizes = {}
+        with patch.object(cells, 'PAGE', 8), patch.object(cells, 'TRAIL_PAGE', 2):
+            for kind in ('ways', 'trailtiles'):
+                directory = self.build(kind, self.tiles)
+                value = json.loads((directory / 'manifest.json').read_bytes())
+                value['datasets']['ways']['kind'] = kind
+                rows = publish.cut(directory, value)['datasets']['ways']['pages']
+                sizes[kind] = max(len(json.loads((directory / f'{row[4]}.json').read_bytes())['cells']) for row in rows)
+        self.assertGreater(sizes['ways'], 2)
+        self.assertLessEqual(sizes['trailtiles'], 2)
+
     def test_an_archive_goes_up_as_its_cells_and_a_changed_tile_sends_one_cell(self):
         first = self.publish(self.build('new-release', self.tiles))
         ways = first['datasets']['ways']

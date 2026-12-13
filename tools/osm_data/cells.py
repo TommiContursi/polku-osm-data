@@ -24,6 +24,9 @@ KEPT = ('name', 'format', 'schema', 'attribution', 'license')  # the metadata th
 # cells a page of the index names at most: in the largest indexes, a view's pages and the list of pages in the pointer
 # came to the fewest bytes together at 128 (Polku #1388)
 PAGE = 128
+# and in the trail tiles' indexes: the map reads a page before its first trail, so on a slow connection a short page
+# counts for more than a short list of pages (Polku #1894)
+TRAIL_PAGE = 16
 
 
 def directory(get_bytes, header):
@@ -121,13 +124,13 @@ def head(data):
     return data[:127 + header['root_length']]
 
 
-def pages(rows):
-    """An index's rows by page, {(z, x, y): rows}: a quadrant splits in four while it names more than PAGE cells, so
-    each cell is in the one page whose quadrant holds it, as each tile is in one cell."""
+def pages(rows, size=None):
+    """An index's rows by page, {(z, x, y): rows}: a quadrant splits in four while it names more than size cells (or
+    PAGE), so each cell is in the one page whose quadrant holds it, as each tile is in one cell."""
     out, stack = {}, [(0, 0, 0, rows)]
     while stack:
         z, x, y, group = stack.pop()
-        if len(group) > PAGE:  # (cells don't overlap: a quadrant with two or more has none as large as itself)
+        if len(group) > (size or PAGE):  # (cells don't overlap: a quadrant with two or more has none as large as itself)
             parts = {}
             for row in group:
                 shift = row[0] - z - 1
@@ -138,7 +141,7 @@ def pages(rows):
     return dict(sorted(out.items()))
 
 
-def index(path, target=None):
+def index(path, target=None, page=None):
     """The archive's index, its zoom and each cell as [z, x, y, bytes, sha256], and its pages, {quadrant: page}: each
     an index of the cells in its quadrant whose rows add the cell's head in base64, so a reader that has the page reads
     a tile in one Range read. The cells lie beside them, as <sha256>.pmtiles."""
@@ -150,7 +153,7 @@ def index(path, target=None):
     zoom = opened[0]['min_zoom']
     return ({'schema': 1, 'zoom': zoom, 'cells': rows},
             {q: {'schema': 1, 'zoom': zoom, 'cells': [[*row, heads[row[4]]] for row in group]}
-             for q, group in pages(rows).items()})
+             for q, group in pages(rows, page).items()})
 
 
 def encoded(value):

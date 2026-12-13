@@ -296,7 +296,8 @@ before. `tools/fixtures/osm-geometry-cells/` is the cut of
 
 The index is also split into pages, listed as the dataset's `pages`:
 `[[z, x, y, bytes, name], …]`. A quadtree splits the cells from the whole
-world down while a quadrant holds more than 128 (`PAGE`). Each page is a
+world down while a quadrant holds more than 128 (`PAGE`), or 16 in the trail
+tiles' indexes (`TRAIL_PAGE`). Each page is a
 shared file, `<name>.json`, of its quadrant's cells. Its name is the first 16
 hex digits of its SHA-256 (`PAGE_NAME`), so the list stays short: an upload
 takes a page already on the host only at the same size, and every check
