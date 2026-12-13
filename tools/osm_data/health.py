@@ -33,21 +33,23 @@ def verify(output,release_dir=None):
     for cases in result['cases'].values():
         for row in cases:
             for product in [row,row['lighting'],*row['details'].values()]:
-                urls.update(n['url'] for n in product['network'] if '.pmtiles' in n['url'])
+                urls.update(n['url'] for n in product['network'])
     base=url.removesuffix('/current.json')
-    reads={}  # each dataset's URLs: its archive, or the cells its index names
+    # each dataset's URLs: its archive, or the cells its index names and the index's pages, since a page alone answers for
+    # a tile its cells don't hold (Polku #1932)
+    reads={}
     for name,dataset in live['datasets'].items():
         reads[name]={base+'/'+dataset['url']}
         if dataset.get('format')==p.CELLS:
             body=p.get(base+'/'+dataset['url'],immutable=True)
-            reads[name]={base+'/'+p.shared_path(c) for c in p.cells_of(body,p.index_entry(dataset))}
+            reads[name]={base+'/'+p.shared_path(c) for c in [*p.cells_of(body,p.index_entry(dataset)),*p.page_entries(dataset)]}
     extended = 'geometry' in live['datasets']
     # four countries' products: seven in a release from before reedbeds (Polku #1144), eight from before the points (Polku
     # #1179), nine from before the river barriers (Polku #1617), which a rollback can restore; and Finland's NLS surface
     # estimates when the build had a sidecar (Polku #1799); and the trail tiles, an archive a zoom over the four (Polku #1828)
     expected_count = (4 * (7 + ('wetlands' in live['datasets']) + ('points' in live['datasets']) + ('barriers' in live['datasets'])) +
                       extended + ('nls' in live['datasets']) + sum(d.get('kind')=='trailtiles' for d in live['datasets'].values()))
-    p.require(len(reads)==expected_count and all(urls & r for r in reads.values()) and urls<=set().union(*reads.values()),
+    p.require(len(reads)==expected_count and all(urls & r for r in reads.values()) and {u for u in urls if '.pmtiles' in u}<=set().union(*reads.values()),
               'Browser consumers did not verify all current release archives')
     if extended:
         p.require(all(len(result.get('geometry_checks',{}).get(profile,[]))==6 and
