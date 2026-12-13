@@ -150,7 +150,7 @@ def cut(directory, manifest):
     for dataset in result['datasets'].values():
         archive = dataset['url']
         print(f'Cut {archive} into cells', flush=True)
-        index, pages = cells.index(directory / archive)
+        index, pages = cells.index(directory / archive, page=cells.TRAIL_PAGE if dataset.get('kind') == 'trailtiles' else None)
         body = cells.encoded(index)
         path = archive.removesuffix('.pmtiles') + INDEX
         (directory / path).write_bytes(body)
