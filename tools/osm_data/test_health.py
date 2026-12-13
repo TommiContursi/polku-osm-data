@@ -111,23 +111,24 @@ class HealthTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/('nls'+str(read)))
 
-    def test_a_dataset_in_cells_is_read_through_its_cells(self):
+    def test_a_dataset_in_cells_is_read_through_its_cells_or_a_page_of_its_index(self):
         cell={'path':'c.pmtiles','bytes':10,'sha256':'c'*64}
         body=json.dumps({'schema':1,'zoom':14,'cells':[[14,1,1,10,'c'*64]]}).encode()
-        for mode in ['ok','index','outside']:
+        for mode in ['ok','page','index','outside']:
             with self.subTest(mode=mode):
                 live=pointer(self.m)
                 live['datasets']={str(i):{'url':'files/'+str(i)*64+'.pmtiles'} for i in range(28)}
                 live['datasets']['0']={'url':'files/'+'0'*64+'.json','format':health.p.CELLS,'bytes':len(body),
-                                       'sha256':hashlib.sha256(body).hexdigest()}
+                                       'sha256':hashlib.sha256(body).hexdigest(),'pages':[[0,0,0,9,'e'*16]]}
                 def browser(*args,**kwargs):
                     urls=['https://data.example/polku-osm/'+d['url'] for k,d in live['datasets'].items() if k!='0']
-                    urls.append('https://data.example/polku-osm/'+({'ok':'files/'+'c'*64,'index':live['datasets']['0']['url'][:-5],'outside':'files/'+'d'*64}[mode])+'.pmtiles')
+                    urls.append('https://data.example/polku-osm/'+{'ok':'files/'+'c'*64+'.pmtiles','page':'files/'+'e'*16+'.json',
+                                                                   'index':live['datasets']['0']['url'],'outside':'files/'+'d'*64+'.pmtiles'}[mode])
                     row=dict({'network':[{'url':u} for u in urls]},lighting={'network':[]},details={})
                     json.dump({'cases':{'desktop':[row]*16,'phone_emulated':[row]*16}},kwargs['stdout'])
                 with patch.object(health.p,'check',return_value=live),patch.object(health.p,'get',return_value=body),\
                         patch.object(health.subprocess,'run',side_effect=browser):
-                    if mode=='ok':self.assertEqual(health.verify(self.root/mode)['archive_count'],28)
+                    if mode in ('ok','page'):self.assertEqual(health.verify(self.root/mode)['archive_count'],28)
                     else:
                         with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/mode)
 
