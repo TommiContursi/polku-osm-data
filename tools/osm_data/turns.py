@@ -23,7 +23,7 @@ ENGINE = Path(__file__).resolve().parents[1] / 'turns_engine'
 FOLDER = 'polku-turns'
 WAITS = (0, 30, 120)  # seconds before each try of a download
 BUDGET = 12 * 1024**3  # two releases while one replaces the other, about 3 GB each
-HEAP = '-Xmx12g'  # of the runner's 16 GB
+HEAP = {'build': '-Xmx10g', 'check': '-Xmx256m', 'brouter': '-Xmx12g', 'compare': '-Xmx12g'}  # of the runner's 16 GB; check as on the server
 
 
 def engine_sha256(folder=ENGINE):
@@ -94,13 +94,15 @@ def build(jar, work, region, pairs):
     steps, free = {}, [shutil.disk_usage(work).free]
     profiles, styles, pairs = ENGINE / 'profiles', ENGINE / 'styles', ENGINE / pairs
     made = [region, release, profiles, styles, work / 'files']
-    turns = ['java', HEAP, '-cp', f'{ENGINE}/engine.jar{os.pathsep}{jar}', 'polku.prepared.TurnFiles']
-    run(steps, 'build', [*turns, 'build', *made, work / 'segments'])
-    run(steps, 'check', [*turns, 'check', *made])
-    # BRouter's jar first: its own search, not the engine's
-    run(steps, 'brouter', ['java', HEAP, '-cp', f'{jar}{os.pathsep}{ENGINE}/engine.jar', 'polku.prepared.TurnFiles', 'brouter',
-                           work / 'segments', profiles, styles, pairs, work / 'costs'])
-    compared = json.loads(run(steps, 'compare', [*turns, 'compare', *made, work / 'segments', pairs, work / 'costs'], stdout=subprocess.PIPE))
+
+    def turns(command):
+        # BRouter's own search comes from its own jar, so that's first then
+        jars = [jar, ENGINE / 'engine.jar'] if command == 'brouter' else [ENGINE / 'engine.jar', jar]
+        return ['java', HEAP[command], '-cp', os.pathsep.join(map(str, jars)), 'polku.prepared.TurnFiles', command]
+    run(steps, 'build', [*turns('build'), *made, work / 'segments'])
+    run(steps, 'check', [*turns('check'), *made])
+    run(steps, 'brouter', [*turns('brouter'), work / 'segments', profiles, styles, pairs, work / 'costs'])
+    compared = json.loads(run(steps, 'compare', [*turns('compare'), *made, work / 'segments', pairs, work / 'costs'], stdout=subprocess.PIPE))
     files = [{'path': f.name, 'bytes': f.stat().st_size, 'sha256': publish.digest_file(f)} for f in sorted((work / 'files').glob('*.bin'))]
     require(len(files) == 1 + len(styles.read_text().split()), 'A file for the shape and for each style')
     free.append(shutil.disk_usage(work).free)
