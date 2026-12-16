@@ -101,7 +101,7 @@ def build(jar, work, region, pairs):
         return ['java', HEAP[command], '-cp', os.pathsep.join(map(str, jars)), 'polku.prepared.TurnFiles', command]
     run(steps, 'build', [*turns('build'), *made, work / 'segments'])
     run(steps, 'check', [*turns('check'), *made])
-    run(steps, 'brouter', [*turns('brouter'), work / 'segments', profiles, styles, pairs, work / 'costs'])
+    run(steps, 'brouter', [*turns('brouter'), region, work / 'segments', profiles, styles, pairs, work / 'costs'])
     compared = json.loads(run(steps, 'compare', [*turns('compare'), *made, work / 'segments', pairs, work / 'costs'], stdout=subprocess.PIPE))
     files = [{'path': f.name, 'bytes': f.stat().st_size, 'sha256': publish.digest_file(f)} for f in sorted((work / 'files').glob('*.bin'))]
     require(len(files) == 1 + len(styles.read_text().split()), 'A file for the shape and for each style')
