@@ -1,0 +1,121 @@
+name: Polku turn files
+run-name: Turn files / ${{ github.event_name == 'pull_request' && 'test' || 'update' }}
+
+# The routing server's turn files for Finland, after each run of the routing data: built when the routing candidate has none
+# from this engine yet, compared with BRouter's own routes, uploaded to polku-turns on R2, and the releases no longer
+# needed removed. The daily routing check starts it too, so a failed build is tried again the next day. A pull request
+# builds one square; labelled turns-build, it builds Finland and uploads nothing.
+on:
+  workflow_run:
+    workflows: [Polku routing data]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths: [tools/osm_data/turns.py, tools/osm_data/test_turns.py, tools/turns_engine/**, .github/workflows/turns-data.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  # another label on the pull request runs nothing and cancels nothing
+  group: ${{ github.event_name == 'pull_request' && format('turns-data-pr-{0}{1}', github.event.pull_request.number, github.event.action == 'labeled' && github.event.label.name != 'turns-build' && '-other-label' || '') || 'turns-data' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  wanted:
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'turns-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      release: ${{ steps.wanted.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Does the routing candidate lack turn files?
+        id: wanted
+        env:
+          OSM_PUBLIC_URL: ${{ vars[contains(fromJSON(vars.R2_PRODUCTS || '[]'), 'routing') && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+        run: |
+          release=$(python tools/osm_data/turns.py wanted)
+          echo "Wanted: ${release:-none}"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: wanted
+    if: needs.wanted.outputs.release != '' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install the tests' dependencies, locked by hash
+        if: github.event_name == 'pull_request'
+        run: python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
+      - name: Unit tests
+        if: github.event_name == 'pull_request'
+        run: python -m unittest tools.osm_data.test_turns
+      - name: BRouter 1.7.10's own release, pinned
+        run: |
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 30 --max-time 300 -o brouter.zip https://github.com/abrensch/brouter/releases/download/v1.7.10/brouter-1.7.10.zip
+          echo '023fec3ba997758e8cd7ab9e1bae52e962af3f00b57683e3de86b84ffad01532  brouter.zip' | sha256sum --check
+          unzip -q -j brouter.zip brouter-1.7.10/brouter-1.7.10-all.jar -d brouter
+          java -version
+          nproc
+          free -m
+          df -h .
+      - name: Build the files and compare their routes
+        env:
+          OSM_PUBLIC_URL: ${{ vars[contains(fromJSON(vars.R2_PRODUCTS || '[]'), 'routing') && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          SQUARE: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'turns-build') && '--region 20,70,24,74 --pairs pairs-test.tsv' || '' }}
+        run: python tools/osm_data/turns.py build turns --jar brouter/brouter-1.7.10-all.jar $SQUARE
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: turns-release
+          path: turns/release/
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: [wanted, build]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.wanted.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: osm-data-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned R2 dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/r2-requirements.txt
+      - if: needs.build.result == 'success'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: turns-release
+          path: release
+      - name: Upload the new files, and remove the releases no longer needed
+        env:
+          BUILT: ${{ needs.build.result == 'success' && 'release' || '' }}
+          OSM_ALLOW_PUBLISH: 'true'
+          OSM_PUBLIC_URL: ${{ vars[contains(fromJSON(vars.R2_PRODUCTS || '[]'), 'routing') && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python tools/osm_data/turns.py publish ${BUILT:+"$BUILT"}

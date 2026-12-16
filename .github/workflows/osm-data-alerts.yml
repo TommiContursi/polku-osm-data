@@ -2,7 +2,7 @@ name: Polku OSM alerts
 
 on:
   workflow_run:
-    workflows: [Polku OSM data, Polku routing data]
+    workflows: [Polku OSM data, Polku routing data, Polku turn files]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -23,7 +23,7 @@ jobs:
     concurrency:
       group: osm-data-alerts
       cancel-in-progress: false
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch'))
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'workflow_run'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

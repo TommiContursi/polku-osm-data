@@ -95,6 +95,7 @@ class AlertTests(unittest.TestCase):
             ('workflow_run','refs/heads/main','main',REPO,'schedule',True),
             ('workflow_run','refs/heads/main','feature',REPO,'schedule',False),
             ('workflow_run','refs/heads/main','main','attacker/polku-osm-data','schedule',False),
+            ('workflow_run','refs/heads/main','main',REPO,'workflow_run',True),
             ('workflow_run','refs/heads/main','main',REPO,'pull_request',False)]:
             expression=condition
             for name,value in [('github.event.workflow_run.head_repository.full_name',head),('github.event.workflow_run.head_branch',branch),('github.event.workflow_run.event',source),('github.event_name',event),('github.repository',REPO),('github.ref',ref)]:
@@ -192,6 +193,10 @@ class AlertTests(unittest.TestCase):
         for patch in [dict(head_branch='feature'),dict(event='pull_request'),dict(head_repository={'full_name':'attacker/polku-osm-data'}),dict(path='.github/workflows/other.yml')]:
             data=event();data['workflow_run'].update(patch);self.assertIsNone(alerts.classify(data,REPO))
         self.assertIsNone(alerts.classify(event('inspect-existing'),REPO))
+        # the turn files follow the routing data's runs; the others only their schedule or the operator
+        turns=event('update',workflow='turns-data.yml',prefix='Turn files / ');turns['workflow_run']['event']='workflow_run'
+        self.assertEqual(alerts.classify(turns,REPO)['kind'],'turns-update')
+        data=event();data['workflow_run']['event']='workflow_run';self.assertIsNone(alerts.classify(data,REPO))
 
     def test_webhook_uses_dynamic_run_name_and_workflow_path(self):
         data=event('check');del data['workflow_run']['display_title'];del data['workflow_run']['path']
