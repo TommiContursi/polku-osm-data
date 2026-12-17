@@ -423,7 +423,8 @@ class Stager(osmium.SimpleHandler):
             kind = point_kind(element['tags'])
             lon, lat = (element['lon'], element['lat']) if 'lon' in element else (element['center']['lon'], element['center']['lat'])
             self.point_kinds[kind] = self.point_kinds.get(kind, 0) + 1
-            self.product(['points'], point_record(element, kind, lon, lat), [tuple(map(math.floor, tile_point(lon, lat)))])
+            record = point_record(element, kind, lon, lat)  # (its tile from the rounded point, which a reader looks it up by)
+            self.product(['points'], record, [tuple(map(math.floor, tile_point(record['lon'], record['lat'])))])
         if not names:
             return
         # an area or a place is stored apart from its way or relation, which other products keep with all tags; a tile's places
