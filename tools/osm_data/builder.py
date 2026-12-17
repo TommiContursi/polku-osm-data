@@ -153,7 +153,7 @@ POINT_KINDS = (
     ('wilderness_hut', _is('tourism', 'wilderness_hut', 'alpine_hut')),
     ('lean_to', lambda t: t.get('amenity') == 'shelter' and t.get('shelter_type') in {'lean_to', 'basic_hut'}),
     ('campsite', _is('tourism', 'camp_site')),
-    ('shelter', _is('amenity', 'shelter')),
+    ('shelter', lambda t: t.get('amenity') == 'shelter' and t.get('shelter_type') != 'public_transport'),  # (a bus shelter is the stop's)
     ('hotel', _is('tourism', 'hotel', 'hostel', 'guest_house', 'motel', 'chalet')),
     ('firepit', lambda t: t.get('leisure') == 'firepit' or t.get('amenity') == 'bbq'),
     ('picnic_site', _is('tourism', 'picnic_site')),
@@ -290,10 +290,10 @@ class PlaceRelations(osmium.SimpleHandler):
             self.districts += 1
         if is_thin_ice(rel.tags) or is_district(rel.tags):
             self.area_members.update(m.ref for m in rel.members if m.type == 'w')
-        if inspectable(rel.tags):
-            self.inspection[rel.id] = dict(rel.tags)
         if kind := point_kind(rel.tags):
             self.points[rel.id] = kind, dict(rel.tags)
+        if inspectable(rel.tags) or kind:  # (a place's record keeps some of its tags: inspection keeps them all, as for ways)
+            self.inspection[rel.id] = dict(rel.tags)
         self.relations[rel.id] = (dict(rel.tags) if is_stay(rel.tags) else None,
                                   [(m.type, m.ref, m.role) for m in rel.members])
 
