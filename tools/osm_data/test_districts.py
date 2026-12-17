@@ -31,6 +31,11 @@ class DistrictTests(unittest.TestCase):
         self.assertTrue(contains([[square, hole]], lon, lat))
         self.assertFalse(contains([[hole]], lon, lat))
 
+    def test_a_narrow_district_has_its_point_inside(self):
+        # arms narrower than the search's first precision: it searches finer until the point is inside
+        thin = [[[0, 0], [1, 0], [1, 0.0001], [0.0001, 0.0001], [0.0001, 1], [0, 1], [0, 0]]]
+        self.assertTrue(contains([thin], *label_point([thin])))
+
     def test_a_point_in_a_hole_is_outside(self):
         square = [[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]
         hole = [[0.5, 0.5], [1.5, 0.5], [1.5, 1.5], [0.5, 1.5], [0.5, 0.5]]

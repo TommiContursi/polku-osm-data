@@ -93,7 +93,12 @@ def label_point(polygons):
     for rings in polygons:
         flat = [[(lon * k, lat) for lon, lat in ring] for ring in rings]
         xs, ys = [p[0] for p in flat[0]], [p[1] for p in flat[0]]
-        x, y, d = _pole(flat, max(max(xs) - min(xs), max(ys) - min(ys)) / 500)
+        extent = max(max(xs) - min(xs), max(ys) - min(ys))
+        precision = extent / 500
+        x, y, d = _pole(flat, precision)
+        while d <= 0 and precision > extent * 1e-9:  # arms narrower than the precision: search finer, till it's inside
+            precision /= 10
+            x, y, d = _pole(flat, precision)
         if best is None or d > best[2]:
             best = (x, y, d)
     return [round(best[0] / k, 7), round(best[1], 7)]
