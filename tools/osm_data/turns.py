@@ -22,7 +22,7 @@ from tools.osm_data.publish import require
 ENGINE = Path(__file__).resolve().parents[1] / 'turns_engine'
 FOLDER = 'polku-turns'
 WAITS = (0, 30, 120)  # seconds before each try of a download
-BUDGET = 12 * 1024**3  # two releases while one replaces the other, about 3 GB each
+BUDGET = 12 * 1024**3  # two releases while one replaces the other, 2.9 GB each
 HEAP = {'build': '-Xmx10g', 'check': '-Xmx256m', 'brouter': '-Xmx12g', 'compare': '-Xmx12g'}  # of the runner's 16 GB; check as on the server
 
 

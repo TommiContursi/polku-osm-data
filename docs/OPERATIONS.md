@@ -322,9 +322,9 @@ daily check too, so a failed build is tried again the next day.
 
 - **wanted**: does the routing candidate have turn files from this engine? Another engine or route style makes them again.
 - **build**: downloads the region's squares and checks them, builds the files, reads them back, works out the test
-  routes with BRouter 1.7.10's release jar and compares. A route dearer than BRouter's, or fewer than 9 of 10 compared,
+  routes with BRouter 1.7.10's release jar, kept to the same region, and compares. A route dearer than BRouter's, or fewer than 9 of 10 compared,
   fails it. The files are packed with xz. The run's summary has each step's time and largest memory, the sizes and the
-  disk used.
+  disk used. Finland on 2026-12-16: an hour, 11.7 GB of memory, 10.8 GB of disk, 8.0 GB of files, 2.85 GB packed.
 - **publish**: uploads each file and reads it back whole, then writes the release's `current.json`. Then it removes the
   releases other than the live routing release's and the candidate's, and the files neither names. While the live one
   has no turn files, the newest older ones stay.
