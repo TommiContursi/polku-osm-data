@@ -24,6 +24,7 @@ from pmtiles.writer import Writer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.osm_data.geometry import area_tags, inspectable, encoded as json_bytes
+from tools.osm_data.districts import Districts, is_district
 
 
 ZOOM = 14
@@ -103,7 +104,7 @@ LICENSE = {
     'name': 'Open Database License 1.0',
     'url': 'https://opendatacommons.org/licenses/odbl/1-0/',
 }
-PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'barriers': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12}
+PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'barriers': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12, 'districts': 12}
 # Finland's NLS surface estimates (Polku #1799): only when a sidecar is given, so not one of every country's products
 ZOOMS = {**PRODUCT_ZOOMS, 'nls': 12}
 NLS_LICENSE = {'name': 'Creative Commons Attribution 4.0', 'url': 'https://creativecommons.org/licenses/by/4.0/'}
@@ -135,7 +136,8 @@ def is_point(tags):
 
 
 class AreaWays:
-    """Stops every other way before the area assembler: only reedbeds, their multipolygons' members and thin ice's are built."""
+    """Stops every other way before the area assembler: only reedbeds, their multipolygons' members, thin ice's and
+    districts' are built."""
     def __init__(self, members):
         self.members = members
         self.tagged = 0
@@ -204,13 +206,16 @@ class PlaceRelations(osmium.SimpleHandler):
         self.relations = {}
         self.inspection = {}
         self.reedbeds = 0
-        self.area_members = set()  # the member ways of reedbeds' and thin ice's multipolygons
+        self.area_members = set()  # the member ways of reedbeds' and thin ice's multipolygons, and of districts
+        self.districts = 0
 
     def relation(self, rel):
         if is_reedbed(rel.tags) and rel.tags.get('type') == 'multipolygon':
             self.reedbeds += 1
             self.area_members.update(m.ref for m in rel.members if m.type == 'w')
-        if is_thin_ice(rel.tags):
+        if is_district(rel.tags):
+            self.districts += 1
+        if is_thin_ice(rel.tags) or is_district(rel.tags):
             self.area_members.update(m.ref for m in rel.members if m.type == 'w')
         if inspectable(rel.tags):
             self.inspection[rel.id] = dict(rel.tags)
@@ -250,6 +255,10 @@ do not promise coverage outside the declared extract clipping polygons.
 
 Wetland records are natural=wetland + wetland=reedbed areas, assembled
 from closed ways and multipolygons by osmium, with only their wetland tag.
+
+District records are the label points of admin_level 9 and 10 boundaries
+with no place node of their name inside: the point furthest from their edges,
+with their name, Swedish name and level.
 
 Point records are fire places, springs, cave entrances, bunkers, tar kilns
 and anything with fireplace=yes: nodes, and ways with their centre.
@@ -319,6 +328,7 @@ class Stager(osmium.SimpleHandler):
         self.incomplete_inspection = 0
         self.incomplete_places = 0
         self.reedbeds = 0
+        self.districts = Districts()
 
     def identity(self, element):
         self.db.execute('INSERT INTO identities VALUES (?, ?, ?)',
@@ -346,6 +356,8 @@ class Stager(osmium.SimpleHandler):
         self.source_nodes += 1
         if not node.tags and ('n', node.id) not in self.needed:
             return
+        if 'place' in node.tags and node.location.valid():
+            self.districts.place(node.tags, node.lon, node.lat)
         names = products('node', node.tags)
         if not names and ('n', node.id) not in self.needed:
             return
@@ -454,10 +466,17 @@ class Stager(osmium.SimpleHandler):
     def area(self, area):
         # (an area's tags are its relation's without `type`; a closed way of thin ice is in the winter product as a way)
         thin, reed = not area.from_way() and area.tags.get('hazard') == 'thin_ice', is_reedbed(area.tags)
-        if not (thin or reed):
+        district = not area.from_way() and is_district(area.tags)
+        if not (thin or reed or district):
             return
         polygons = [[[[round(n.lon, 7), round(n.lat, 7)] for n in ring] for ring in (outer, *area.inner_rings(outer))]
                     for outer in area.outer_rings()]
+        if district:
+            label = polygons and self.districts.label(area.orig_id(), area.tags, polygons)
+            if label:
+                p = tile_point(label['lon'], label['lat'])
+                self.product(['districts'], label, segment_tiles(p, p))
+            return
         points = [p for polygon in polygons for p in polygon[0]]
         if not points:
             return
@@ -540,7 +559,7 @@ def stage_source(source, db, index_path, nls=None):
     handler = Stager(db, places, nls)
     reeds = osmium.area.AreaManager()
     with osmium.io.Reader(str(source), osmium.osm.RELATION) as reader:
-        osmium.apply(reader, osmium.filter.TagFilter(('wetland', 'reedbed'), ('hazard', 'thin_ice')), reeds.first_pass_handler())
+        osmium.apply(reader, osmium.filter.TagFilter(('wetland', 'reedbed'), ('hazard', 'thin_ice'), ('admin_level', '9'), ('admin_level', '10')), reeds.first_pass_handler())
     locations = osmium.NodeLocationsForWays(osmium.index.create_map(f'sparse_file_array,{index_path}'))
     locations.ignore_errors()
     ways = AreaWays(places.area_members)
@@ -548,6 +567,7 @@ def stage_source(source, db, index_path, nls=None):
         osmium.apply(reader, locations, handler, ways, reeds.second_pass_handler(handler))
     handler.finish_places()
     handler.reedbeds_tagged = ways.tagged + places.reedbeds
+    handler.districts.tagged = places.districts
     db.commit()
     if not handler.ways:
         raise ValueError('Source has no eligible ways')
@@ -785,6 +805,9 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
             stats['products']['places']['incomplete_left_out'] = handler.incomplete_places
             # tagged reedbeds osmium couldn't assemble (broken rings, missing members) stay generic wetland on the map
             stats['products']['wetlands']['unassembled'] = handler.reedbeds_tagged - handler.reedbeds
+            # districts osmium couldn't assemble (cut by the extract's edge, broken rings) have no name; the map names others
+            d = handler.districts
+            stats['products']['districts'].update(unassembled=d.tagged - d.built, named_by_the_map=d.named, numbered=d.numbered)
             write_identities(db, stage / 'identities.jsonl.gz')
             with (stage/'geometry-roots.jsonl.gz').open('wb') as raw, gzip.GzipFile(filename='',mode='wb',fileobj=raw,mtime=0) as out:
                 for kind,ref,area,inspection,sha in db.execute('''SELECT r.type,r.id,r.area,r.inspection,i.sha256

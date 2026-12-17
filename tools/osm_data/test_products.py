@@ -183,6 +183,28 @@ class ProductTests(unittest.TestCase):
         reader = Reader(MemorySource((out / 'wetlands.pmtiles').read_bytes()))
         self.assertEqual([bool(reader.get(12, 2048 + i, 2048)) for i in range(3)], [True, True, False])
 
+    def test_districts_are_label_points_where_the_map_names_none(self):
+        # four 0.01° squares side by side, each a district of its own ways, and one whose way is missing
+        nodes = ''.join(f'<node id="{30 + i}" lon="{0.01 * i}" lat="-0.01"/><node id="{40 + i}" lon="{0.01 * i}" lat="-0.02"/>' for i in range(5))
+        place = lambda i, lon, kind, name: f'<node id="{i}" lon="{lon}" lat="-0.015"><tag k="place" v="{kind}"/><tag k="name" v="{name}"/></node>'
+        nodes += (place(60, 0.005, 'suburb', 'Kuokkala') + place(61, 0.025, 'farm', 'Harju')  # a farm's name the map doesn't draw
+                  + place(62, 0.005, 'quarter', 'Mäki'))  # a place point of Mäki, but in Kuokkala
+        ways = ''.join(f'<way id="{50 + i}"><nd ref="{30 + i}"/><nd ref="{31 + i}"/><nd ref="{41 + i}"/><nd ref="{40 + i}"/><nd ref="{30 + i}"/></way>' for i in range(4))
+        district = lambda i, way, level, *tags: (f'<relation id="{i}"><member type="way" ref="{way}" role="outer"/><tag k="type" v="boundary"/>'
+            f'<tag k="boundary" v="administrative"/><tag k="admin_level" v="{level}"/>' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</relation>')
+        rels = (district(300, 50, 9, ('name', 'Kuokkala')) + district(301, 51, 10, ('name', '1. kaupunginosa'), ('name:sv', '1. stadsdel'))
+                + district(302, 52, 10, ('name', 'Harju'), ('name:sv', 'Ås')) + district(303, 53, 10, ('name', 'VI Mäki'))
+                + district(304, 999, 10, ('name', 'Cut')))
+        out, manifest = self.build(OSM.replace('  <way id="10">', nodes + ways + '  <way id="10">').replace('</osm>', rels + '</osm>'))
+        self.assertEqual(manifest['datasets']['districts']['zoom'], 12)
+        els = {e['id']: e for e in self.tile(out, 'districts', 12)}
+        self.assertEqual(sorted(els), [302, 303])
+        self.assertEqual(els[302], {'type': 'district', 'id': 302, 'lon': 0.025, 'lat': -0.015, 'level': 10, 'name': 'Harju', 'name:sv': 'Ås'})
+        self.assertEqual(els[303]['name'], 'Mäki')
+        measured = json.loads((out / 'measurements.json').read_bytes())['products']['districts']
+        self.assertEqual({k: measured[k] for k in ('features', 'named_by_the_map', 'numbered', 'unassembled')},
+                         {'features': 2, 'named_by_the_map': 1, 'numbered': 1, 'unassembled': 1})
+
     def test_points_are_fire_places_springs_caves_bunkers_tar_kilns_benches_and_what_has_a_fire_place(self):
         node = lambda i, lon, *tags: f'<node id="{i}" lon="{lon}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
         nodes = (node(50, 0.001, ('leisure', 'firepit')) + node(51, 0.002, ('amenity', 'bbq')) + node(52, 0.003, ('natural', 'spring'), ('drinking_water', 'yes'))
