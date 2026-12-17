@@ -314,12 +314,33 @@ folder already holds (one that didn't change) isn't sent again, and a stopped ru
 Releases other than the candidate and the live one are removed, then the files neither of them names. A failed update
 or check opens a `watch` issue. The manifest is in [tools/osm_data/README.md](../tools/osm_data/README.md#routing-data).
 
+## Turn files
+
+`turns-data.yml` makes the files Polku's routing server finds long routes in Finland with, from each routing release, and
+keeps them on R2 at `https://data.polkumap.com/polku-turns/` (R2 only). It runs after every run of `routing-data.yml`, the
+daily check too, so a failed build is tried again the next day.
+
+- **wanted**: does the routing candidate have turn files from this engine? Another engine or route style makes them again.
+- **build**: downloads the region's squares and checks them, builds the files, reads them back, works out the test
+  routes with BRouter 1.7.10's release jar, kept to the same region, and compares. A route dearer than BRouter's, or fewer than 9 of 10 compared,
+  fails it. The files are packed with xz. The run's summary has each step's time and largest memory, the sizes and the
+  disk used. Finland on 2026-12-16: an hour, 11.7 GB of memory, 10.8 GB of disk, 8.0 GB of files, 2.85 GB packed.
+- **publish**: uploads each file and reads it back whole, then writes the release's `current.json`. Then it removes the
+  releases other than the live routing release's and the candidate's, and the files neither names. While the live one
+  has no turn files, the newest older ones stay.
+
+A failed run leaves the files as they are and opens a `watch` issue. On a pull request it builds one square; with the
+label `turns-build` it builds Finland and uploads nothing.
+
+[`tools/turns_engine`](../tools/turns_engine) comes compiled from Polku, with the route styles, their profiles, the region and
+the test routes: don't change it here. The manifest is in [tools/osm_data/README.md](../tools/osm_data/README.md#turn-files).
+
 ## Licensing
 
 Each release carries OSM's attribution and the ODbL link in `LICENSE.txt`, the manifest and
 the archives' metadata. Geofabrik is recorded as the extract provider. The routing manifest carries OSM's
-attribution, BRouter's, Sonny's (CC BY 4.0, https://sonny.4lima.de) and CIAT's citation for SRTM south of 60°N.
-The `nls` product carries NLS's credit and CC BY 4.0 (NLS surface, below).
+attribution, BRouter's, Sonny's (CC BY 4.0, https://sonny.4lima.de) and CIAT's citation for SRTM south of 60°N;
+the turn files' manifest carries the same. The `nls` product carries NLS's credit and CC BY 4.0 (NLS surface, below).
 
 ## NLS background map
 

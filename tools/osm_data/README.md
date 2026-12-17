@@ -336,6 +336,23 @@ named by its SHA-256, so a square that doesn't change keeps its URL. A release f
 `Rd5DiffTool.recoverFromDelta` to the square whose SHA-256 is `from`, it gives this square. Like brouter.de, the mirror
 has none when the new square is under 1 MiB, when the square is new, or when it didn't change.
 
+## Turn files
+
+`turns.py` makes them from a routing release with the engine in `tools/turns_engine` (docs/OPERATIONS.md). Each release's
+manifest is `polku-turns/releases/<release>/current.json`, under the routing release's own name; the packed files are in
+`polku-turns/files/`:
+
+```json
+{"schema": 1, "release": "20261209T135404Z", "built_at": "2026-12-16T18:06:04Z", "attribution": "Routing data © OpenStreetMap contributors, …",
+ "engine": {"brouter": "1.7.10", "sha256": "<of tools/turns_engine>"}, "region": "19,59,33,72", "styles": ["…"],
+ "compared": {"routes": 840, "compared": 800, "equal": 790, "cheaper": 10, "dearer": 0},
+ "files": [{"path": "shape.bin", "bytes": 1384872, "sha256": "…",
+            "packed": {"bytes": 185556, "sha256": "…", "url": "../../files/<sha256>.xz"}}]}
+```
+
+`shape.bin` and one `style-<n>.bin` for each of `styles` are the files unpacked; only the engine reads them, and each
+names its release, its region and its style inside.
+
 ## NLS background map
 
 `mml.py` copies the National Land Survey's background-map vector tiles (docs/OPERATIONS.md). A release has one

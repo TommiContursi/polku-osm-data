@@ -36,7 +36,7 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / '.github/workflows'
 # The product whose copy each workflow writes or reads, as R2_PRODUCTS names it; the base map's has none
 PRODUCTS = {'osm-data': 'osm', 'routing-data': 'routing', 'search-data': 'search', 'terrain-data': 'terrain', 'mml-data': 'mml',
             'nls-surface': 'mml', 'digiroad-data': 'digiroad', 'lipas-data': 'lipas', 'forest-data': 'forest',
-            'water-data': 'water'}
+            'water-data': 'water', 'turns-data': 'routing'}
 
 
 def steps(workflow):
@@ -467,7 +467,7 @@ class R2Tests(unittest.TestCase):
                     continue
                 with self.subTest(workflow=workflow, step=step.split('\n')[0]):
                     self.assertIn('R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}', step)
-                    login = 'OSM_FTP_PASSWORD' in step
+                    login = 'OSM_FTP_PASSWORD' in step or workflow == 'turns-data' and 'OSM_ALLOW_PUBLISH' in step  # (R2 alone)
                     for line in ('R2_BUCKET: ${{ vars.R2_BUCKET }}', *('%s: ${{ secrets.%s }}' % (name, name) for name in (
                             'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'))):
                         self.assertEqual(line in step, login, line)
