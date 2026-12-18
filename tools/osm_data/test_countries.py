@@ -53,6 +53,7 @@ class CountryTests(unittest.TestCase):
                         'clipped':{'with':'osmium 1.16.0 extract --strategy complete_ways'}}
             manifest={'schema':1,'country':country,'release':country+'-fixture','source':{**source,'timestamp':'2026-11-0'+('2' if mixed and i==1 else '1')+'T00:00:00Z','sha256':str(i)*64,'bytes':100},'bounds':[-1,-1,1,1],'coverage':COVERAGE,'files':records,'attribution':'© OpenStreetMap contributors','license':builder.LICENSE,'datasets':{name:{'format':'pmtiles-json','schema':1,'zoom':z,'url':name+'.pmtiles','bytes':len(files[name+'.pmtiles']),'sha256':hashlib.sha256(files[name+'.pmtiles']).hexdigest()} for name,z in zooms.items()}}
             if nls==country:manifest['datasets']['nls'].update(attribution='© NLS fixture',license=builder.NLS_LICENSE)
+            manifest['datasets']['points']['kinds']=['spring','toilets'][:i+1]  # (each country's own, Polku #121)
             (p/'manifest.json').write_text(json.dumps(manifest))
         return paths
 
@@ -79,6 +80,7 @@ class CountryTests(unittest.TestCase):
             self.assertFalse(any(f['path'].endswith('jsonl.gz') for f in m['files']),'identity reports are build evidence, not browser downloads')
             from tools.osm_data.publish import local_release,current,validate
             local_release(out);validate(current(m),pointed=True)
+            self.assertEqual([current(m)['datasets'][k+'points']['kinds'] for k in ('','sweden-')],[['spring'],['spring','toilets']],'each country keeps its kinds of place')
 
     def test_only_finland_may_bring_nls_surface_estimates(self):
         module=self.module()

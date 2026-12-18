@@ -205,19 +205,39 @@ class ProductTests(unittest.TestCase):
         self.assertEqual({k: measured[k] for k in ('features', 'named_by_the_map', 'numbered', 'unassembled')},
                          {'features': 2, 'named_by_the_map': 1, 'numbered': 1, 'unassembled': 1})
 
-    def test_points_are_fire_places_springs_caves_bunkers_tar_kilns_benches_and_what_has_a_fire_place(self):
+    def test_points_are_places_by_kind_each_one_point_with_the_tags_its_card_reads(self):
         node = lambda i, lon, *tags: f'<node id="{i}" lon="{lon}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
         nodes = (node(50, 0.001, ('leisure', 'firepit')) + node(51, 0.002, ('amenity', 'bbq')) + node(52, 0.003, ('natural', 'spring'), ('drinking_water', 'yes'))
-                 + node(53, 0.004, ('natural', 'cave_entrance')) + node(54, 0.005, ('military', 'bunker')) + node(55, 0.006, ('historic', 'tar_kiln'))
-                 + node(56, 0.007, ('amenity', 'shelter'), ('fireplace', 'yes')) + node(57, 0.008, ('amenity', 'shelter'), ('fireplace', 'no'))
-                 + node(58, 0.009, ('natural', 'peak')) + node(59, 0.010, ('amenity', 'bench')) + node(61, 0.011, ('leisure', 'picnic_table'))
-                 + node(62, 0.012, ('natural', 'tree')) + node(63, 0.013, ('leisure', 'sauna')))
+                 + node(53, 0.004, ('natural', 'cave_entrance')) + node(54, 0.005, ('amenity', 'drinking_water'), ('drinking_water', 'no'))
+                 + node(55, 0.006, ('amenity', 'toilets'), ('access', 'private')) + node(56, 0.007, ('amenity', 'shelter'), ('shelter_type', 'lean_to'), ('fireplace', 'yes'))
+                 + node(57, 0.008, ('man_made', 'water_well')) + node(58, 0.009, ('natural', 'peak')) + node(59, 0.010, ('amenity', 'bench'), ('backrest', 'yes'))
+                 + node(61, 0.011, ('shop', 'bicycle'), ('service:bicycle:pump', 'yes'), ('service:bicycle:repair', 'yes')) + node(62, 0.012, ('natural', 'tree'))
+                 + node(63, 0.013, ('healthcare', 'hospital'), ('emergency', 'yes'), ('name', 'Sairaala'), ('name:de', 'Krankenhaus'), ('source', 'survey'))
+                 + node(64, 0.014, ('shop', 'clothes')) + node(65, 0.015, ('amenity', 'cafe')) + node(66, 0.016, ('amenity', 'shelter'), ('shelter_type', 'public_transport'))
+                 + node(67, -0.000001, ('amenity', 'toilets')))  # (rounds to 0: into the tile east of the line, where its point is)
         way = '<way id="60"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/><tag k="military" v="bunker"/><tag k="building" v="bunker"/></way>'
-        out, manifest = self.build(OSM.replace('  <way id="10">', nodes + way + '  <way id="10">'))
-        self.assertEqual(manifest['datasets']['points']['zoom'], 12)
+        rel = ('<relation id="201"><member type="way" ref="60" role="outer"/><tag k="type" v="multipolygon"/><tag k="tourism" v="camp_site"/></relation>'
+               '<relation id="202"><member type="way" ref="999" role="outer"/><tag k="type" v="multipolygon"/><tag k="amenity" v="hospital"/></relation>'
+               '<relation id="203"><member type="way" ref="60" role="outer"/><tag k="type" v="multipolygon"/><tag k="shop" v="supermarket"/><tag k="brand" v="Lähikauppa"/></relation>')
+        out, manifest = self.build(OSM.replace('  <way id="10">', nodes + way + '  <way id="10">').replace('</osm>', rel + '</osm>'))
+        record = manifest['datasets']['points']
+        self.assertEqual((record['zoom'], record['kinds']), (12, [kind for kind, _ in builder.POINT_KINDS]))
         els = {e['id']: e for e in self.tile(out, 'points', 12)}
-        self.assertEqual(sorted(els), [50, 51, 52, 53, 54, 55, 56, 59, 60, 61, 63])  # no tree (62): Polku #1577
-        self.assertEqual(els[52]['tags']['drinking_water'], 'yes')
-        self.assertIn('center', els[60])  # a bunker drawn as a building: its point is its centre
-        cut = cells.index(out / manifest['datasets']['points']['url'])[0]  # goes up in cells as every product does
+        # no undrinkable drinking water (54), private toilets (55), peak, tree (Polku #1577), clothes shop or café (the base map's), bus shelter (66)
+        self.assertEqual({i: e['kind'] for i, e in els.items()},
+                         {50: 'firepit', 51: 'firepit', 52: 'spring', 53: 'cave', 56: 'lean_to', 57: 'well_or_tap', 59: 'bench',
+                          61: 'bike_shop', 63: 'hospital', 60: 'bunker', 201: 'campsite', 203: 'groceries', 67: 'toilets'})
+        self.assertEqual(els[52]['tags'], {'drinking_water': 'yes'})
+        self.assertEqual(els[61]['tags'], {'service:bicycle:pump': 'yes', 'service:bicycle:repair': 'yes'})
+        self.assertEqual(els[63]['tags'], {'emergency': 'yes', 'name': 'Sairaala'})  # what its card reads; inspection keeps all
+        self.assertEqual(els[59]['tags'], {})
+        for i in (60, 201):  # a way and a relation: their centre, no geometry
+            self.assertEqual(set(els[i]), {'type', 'id', 'kind', 'lon', 'lat', 'tags'})
+        self.assertEqual((els[60]['type'], els[201]['type']), ('way', 'relation'))
+        inspected = {(e['type'], e['id']): e for e in self.tile(out, 'inspection', 14)}
+        self.assertEqual(inspected['node', 63]['tags']['source'], 'survey')
+        self.assertEqual(inspected['relation', 203]['tags']['brand'], 'Lähikauppa')  # a place no other key makes inspectable
+        measured = json.loads((out / 'measurements.json').read_bytes())['products']['points']
+        self.assertEqual((measured['kinds']['firepit'], measured['incomplete_left_out']), (2, 1))  # 202 is cut at the extract's edge
+        cut = cells.index(out / record['url'])[0]  # goes up in cells as every product does
         self.assertEqual((cut['zoom'], len(cut['cells'])), (12, 1))

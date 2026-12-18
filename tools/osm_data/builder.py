@@ -127,12 +127,84 @@ def is_thin_ice(tags):
     return tags.get('hazard') == 'thin_ice' and tags.get('type') == 'multipolygon'
 
 
-def is_point(tags):
-    """Polku's points with icons of their own (Polku #1179, #1537): fire places, springs, cave entrances, bunkers, tar kilns,
-    benches, picnic tables and saunas, and anything with a fire place (a shelter's card says it has one)."""
-    return (tags.get('leisure') in {'firepit', 'picnic_table', 'sauna'} or tags.get('amenity') in {'bbq', 'bench'} or
-            tags.get('natural') in {'spring', 'cave_entrance'} or
-            tags.get('military') == 'bunker' or tags.get('historic') == 'tar_kiln' or tags.get('fireplace') == 'yes')
+def _is(key, *values):
+    return lambda t: t.get(key) in values
+
+
+# Polku's kinds of place (Polku #121), in the order that decides an object's kind: it takes the first whose test it passes,
+# so the more particular come first (a spring with drinking_water=yes is a spring; a bike shop with a pump is a bike shop).
+# Bus stops, car parks, bicycle parking and shops other than groceries are left to the base map's tiles, which have them.
+POINT_KINDS = (
+    ('hospital', lambda t: t.get('amenity') == 'hospital' or t.get('healthcare') == 'hospital'),
+    ('health_centre', lambda t: t.get('amenity') in {'clinic', 'doctors'} or t.get('healthcare') in {'clinic', 'doctor', 'centre'}),
+    ('pharmacy', lambda t: t.get('amenity') == 'pharmacy' or t.get('healthcare') == 'pharmacy'),
+    ('defibrillator', _is('emergency', 'defibrillator')),
+    ('emergency_access_point', _is('highway', 'emergency_access_point')),
+    ('emergency_phone', _is('emergency', 'phone')),
+    ('life_ring', _is('emergency', 'life_ring')),
+    ('spring', _is('natural', 'spring')),
+    ('drinking_water', lambda t: t.get('amenity') == 'drinking_water' or
+                                 t.get('man_made') in {'water_tap', 'water_well'} and t.get('drinking_water') == 'yes'),
+    ('water_point', _is('amenity', 'water_point')),
+    ('well_or_tap', lambda t: t.get('man_made') in {'water_tap', 'water_well'} and 'drinking_water' not in t),
+    ('toilets', _is('amenity', 'toilets')),
+    ('groceries', _is('shop', 'supermarket', 'convenience', 'general', 'kiosk', 'greengrocer', 'bakery')),
+    ('fuel', _is('amenity', 'fuel')),
+    ('wilderness_hut', _is('tourism', 'wilderness_hut', 'alpine_hut')),
+    ('lean_to', lambda t: t.get('amenity') == 'shelter' and t.get('shelter_type') in {'lean_to', 'basic_hut'}),
+    ('campsite', _is('tourism', 'camp_site')),
+    ('shelter', lambda t: t.get('amenity') == 'shelter' and t.get('shelter_type') != 'public_transport'),  # (a bus shelter is the stop's)
+    ('hotel', _is('tourism', 'hotel', 'hostel', 'guest_house', 'motel', 'chalet')),
+    ('firepit', lambda t: t.get('leisure') == 'firepit' or t.get('amenity') == 'bbq'),
+    ('picnic_site', _is('tourism', 'picnic_site')),
+    ('picnic_table', _is('leisure', 'picnic_table')),
+    ('bench', _is('amenity', 'bench')),
+    ('sauna', _is('leisure', 'sauna')),
+    ('bike_repair', _is('amenity', 'bicycle_repair_station')),
+    ('bike_shop', _is('shop', 'bicycle')),
+    ('air_pump', lambda t: t.get('amenity') == 'compressed_air' or t.get('service:bicycle:pump') == 'yes'),
+    ('bike_rental', _is('amenity', 'bicycle_rental')),
+    ('ebike_charging', lambda t: t.get('amenity') == 'charging_station' and t.get('bicycle') == 'yes'),
+    ('landing', lambda t: t.get('leisure') == 'slipway' or t.get('canoe') in {'put_in', 'egress', 'put_in;egress'}),
+    ('harbour', lambda t: t.get('leisure') == 'marina' or t.get('harbour') == 'yes'),
+    ('boat_rental', _is('amenity', 'boat_rental')),
+    ('swimming', _is('leisure', 'swimming_area', 'bathing_place', 'beach_resort')),
+    ('train_station', _is('railway', 'station', 'halt')),
+    ('ferry_terminal', _is('amenity', 'ferry_terminal')),
+    ('bus_station', _is('amenity', 'bus_station')),
+    ('guidepost', lambda t: t.get('tourism') == 'information' and t.get('information') == 'guidepost'),
+    ('information', lambda t: t.get('tourism') == 'information' and t.get('information') in {'board', 'map', 'office'} or
+                              t.get('amenity') == 'ranger_station'),
+    ('viewpoint', lambda t: t.get('tourism') == 'viewpoint' or t.get('man_made') == 'tower' and t.get('tower:type') == 'observation'),
+    ('cave', _is('natural', 'cave_entrance')),
+    ('tarpit', _is('historic', 'tar_kiln')),
+    ('bunker', lambda t: t.get('military') == 'bunker' or t.get('building') == 'bunker'),
+    ('sight', lambda t: t.get('tourism') in {'attraction', 'museum'} or t.get('historic') in {'ruins', 'castle', 'archaeological_site'}),
+    ('trailhead', _is('highway', 'trailhead')),
+    ('waterfall', _is('waterway', 'waterfall')),
+)
+
+
+def point_kind(tags):
+    """An object's kind of place, or None: none takes a place you may not use, nor drinking water marked undrinkable."""
+    if tags.get('access') in {'private', 'no'} or tags.get('drinking_water') == 'no' and tags.get('amenity') == 'drinking_water':
+        return None
+    return next((kind for kind, test in POINT_KINDS if test(tags)), None)
+
+
+# What a place's record keeps of its tags: what its card, a list of places and search read. Every tag stays in inspection.
+POINT_TAGS = {'name', 'name:fi', 'name:sv', 'name:en', 'ref', 'operator', 'opening_hours', 'seasonal', 'fee', 'charge', 'access',
+              'wheelchair', 'drinking_water', 'fireplace', 'toilets', 'toilets:disposal', 'wc', 'shelter_type', 'check_date',
+              'survey:date', 'phone', 'contact:phone', 'website', 'contact:website', 'emergency', 'defibrillator:location', 'indoor',
+              'beds', 'reservation', 'capacity', 'covered', 'information', 'tower:type', 'ele', 'height', 'network', 'rental'}
+POINT_PREFIXES = ('service:bicycle:', 'socket:')
+
+
+def point_record(element, kind, lon, lat):
+    """A place in the points product: its kind, one point (a way's or a relation's centre, to about a metre) and the tags
+    it keeps."""
+    return {'type': element['type'], 'id': element['id'], 'kind': kind, 'lon': round(lon, 5), 'lat': round(lat, 5),
+            'tags': {k: v for k, v in element['tags'].items() if k in POINT_TAGS or k.startswith(POINT_PREFIXES)}}
 
 
 class AreaWays:
@@ -192,7 +264,7 @@ def products(kind, tags):
         result.append('barriers')
     if is_stay(tags):
         result.append('places')
-    if is_point(tags):
+    if point_kind(tags):
         result.append('points')
     if h or inspectable(tags) or result:
         result.append('inspection')
@@ -205,6 +277,7 @@ class PlaceRelations(osmium.SimpleHandler):
         super().__init__()
         self.relations = {}
         self.inspection = {}
+        self.points = {}  # a relation that is a place: its kind and tags
         self.reedbeds = 0
         self.area_members = set()  # the member ways of reedbeds' and thin ice's multipolygons, and of districts
         self.districts = 0
@@ -217,7 +290,9 @@ class PlaceRelations(osmium.SimpleHandler):
             self.districts += 1
         if is_thin_ice(rel.tags) or is_district(rel.tags):
             self.area_members.update(m.ref for m in rel.members if m.type == 'w')
-        if inspectable(rel.tags):
+        if kind := point_kind(rel.tags):
+            self.points[rel.id] = kind, dict(rel.tags)
+        if inspectable(rel.tags) or kind:  # (a place's record keeps some of its tags: inspection keeps them all, as for ways)
             self.inspection[rel.id] = dict(rel.tags)
         self.relations[rel.id] = (dict(rel.tags) if is_stay(rel.tags) else None,
                                   [(m.type, m.ref, m.role) for m in rel.members])
@@ -234,7 +309,7 @@ class PlaceRelations(osmium.SimpleHandler):
                 else:
                     needed.add((kind, child))
         for ref, (tags, _) in self.relations.items():
-            if tags is not None or ref in self.inspection:
+            if tags is not None or ref in self.inspection or ref in self.points:
                 visit(ref)
         self.relations = {ref: value for ref, value in self.relations.items() if ('r', ref) in needed}
         return needed
@@ -260,8 +335,9 @@ District records are the label points of admin_level 9 and 10 boundaries
 with no place node of their name inside: the point furthest from their edges,
 with their name, Swedish name and level.
 
-Point records are fire places, springs, cave entrances, bunkers, tar kilns
-and anything with fireplace=yes: nodes, and ways with their centre.
+Point records are places by kind (builder.py's POINT_KINDS), each one point
+(a node, or a way's or a relation's centre) with its kind and the tags in
+POINT_TAGS; the manifest's points record lists the kinds the release keeps.
 
 Road/path relation records contain only the eligible way members present in each tile. Overnight place records retain their original member references and roles.
 member_count is the original relation member count; each member's index is
@@ -327,6 +403,8 @@ class Stager(osmium.SimpleHandler):
         self.member_bounds = {}
         self.incomplete_inspection = 0
         self.incomplete_places = 0
+        self.incomplete_points = 0
+        self.point_kinds = {}
         self.reedbeds = 0
         self.districts = Districts()
 
@@ -339,10 +417,19 @@ class Stager(osmium.SimpleHandler):
             self.db.execute('INSERT INTO geometry_roots VALUES (?,?,?,?)',(kind,ref,int(area),int(inspection)))
 
     def product(self, names, element, xy_tiles):
+        if 'points' in names and 'kind' not in element:
+            # a place is stored apart from its object, which other products keep whole: one point in one tile
+            names = [n for n in names if n != 'points']
+            kind = point_kind(element['tags'])
+            lon, lat = (element['lon'], element['lat']) if 'lon' in element else (element['center']['lon'], element['center']['lat'])
+            self.point_kinds[kind] = self.point_kinds.get(kind, 0) + 1
+            record = point_record(element, kind, lon, lat)  # (its tile from the rounded point, which a reader looks it up by)
+            self.product(['points'], record, [tuple(map(math.floor, tile_point(record['lon'], record['lat'])))])
         if not names:
             return
-        # an area is stored apart from its way or relation, which other products keep with all tags
-        kind = element['type'] + ('-area' if 'area' in element else '')
+        # an area or a place is stored apart from its way or relation, which other products keep with all tags; a tile's places
+        # come by kind (archive_product's order), which compresses them better
+        kind = f"point-{element['kind']}-{element['type']}" if 'kind' in element else element['type'] + ('-area' if 'area' in element else '')
         self.db.execute('INSERT INTO features VALUES (?, ?, ?)',
                         (kind, element['id'], json_bytes(element)))
         for name in names:
@@ -411,13 +498,13 @@ class Stager(osmium.SimpleHandler):
                 self.nls_applied += 1
             else:
                 self.nls_stale += 1
-        if ('w', way.id) in self.needed or 'places' in names or 'inspection' in names:
+        if ('w', way.id) in self.needed or 'places' in names or 'inspection' in names or 'points' in names:
             bounds = [min(p['lon'] for p in geometry), min(p['lat'] for p in geometry),
                       max(p['lon'] for p in geometry), max(p['lat'] for p in geometry)]
             if ('w', way.id) in self.needed:
                 self.member_bounds['w', way.id] = bounds
         element = json.loads(body)
-        if 'places' in names or 'inspection' in names:
+        if 'places' in names or 'inspection' in names or 'points' in names:
             element['center'] = {'lon': round((bounds[0] + bounds[2]) / 2, 7), 'lat': round((bounds[1] + bounds[3]) / 2, 7)}
             # A way's centre can be away from its edges; nearby searches index both.
             p = tile_point(element['center']['lon'], element['center']['lat'])
@@ -501,8 +588,8 @@ class Stager(osmium.SimpleHandler):
                 return None
             return [min(p[0] for p in parts), min(p[1] for p in parts), max(p[2] for p in parts), max(p[3] for p in parts)]
         for ref, (tags, members) in self.places.relations.items():
-            inspection = self.places.inspection.get(ref)
-            if tags is None and inspection is None:
+            inspection, place = self.places.inspection.get(ref), self.places.points.get(ref)
+            if tags is None and inspection is None and place is None:
                 continue
             bounds = bounds_of('r', ref, set())
             if bounds is None and tags is not None:
@@ -510,7 +597,12 @@ class Stager(osmium.SimpleHandler):
                 # copy would conflict with that one in Polku's mergeTiles. Every stay is inspectable, so inspection keeps it.
                 self.incomplete_places += 1
                 tags = None
+            if bounds is None and place is not None:
+                self.incomplete_points += 1  # (as a stay: its whole copy is in the neighbouring country's build)
+                place = None
             incomplete = bounds is None
+            if incomplete and inspection is None:
+                continue
             if incomplete:
                 self.incomplete_inspection += 1
                 known = [self.member_bounds.get((k,r)) for k,r,_ in members if k != 'r']
@@ -520,14 +612,14 @@ class Stager(osmium.SimpleHandler):
                 bounds = [min(p[0] for p in known), min(p[1] for p in known), max(p[2] for p in known), max(p[3] for p in known)]
             center = {'lon': round((bounds[0] + bounds[2]) / 2, 7), 'lat': round((bounds[1] + bounds[3]) / 2, 7)}
             point = tile_point(center['lon'], center['lat'])
-            names = (['places'] if tags is not None else []) + (['inspection'] if inspection is not None else [])
+            names = (['places'] if tags is not None else []) + (['inspection'] if inspection is not None else []) + (['points'] if place else [])
             tiles = segment_tiles(point, point)
             if inspection is not None:
                 # Exact relation inspection can start on any member or in its interior, far from its centre.
                 a, b = tile_point(bounds[0],bounds[3]), tile_point(bounds[2],bounds[1])
                 tiles.update((x,y) for x in range(math.floor(a[0]),math.floor(b[0])+1)
                              for y in range(math.floor(a[1]),math.floor(b[1])+1))
-            self.product(names, {'type': 'relation', 'id': ref, 'tags': tags or inspection, 'center': center,
+            self.product(names, {'type': 'relation', 'id': ref, 'tags': tags or inspection or place[1], 'center': center,
                          'incomplete': incomplete,
                          'members': [{'type': {'n': 'node', 'w': 'way', 'r': 'relation'}[k], 'ref': r, 'role': role}
                                      for k, r, role in members]}, tiles)
@@ -803,6 +895,7 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
                 stats['products']['nls'].update(sidecar_rows=len(nls), stale=handler.nls_stale)
             stats['products']['inspection']['incomplete_relations'] = handler.incomplete_inspection
             stats['products']['places']['incomplete_left_out'] = handler.incomplete_places
+            stats['products']['points'].update(kinds=dict(sorted(handler.point_kinds.items())), incomplete_left_out=handler.incomplete_points)
             # tagged reedbeds osmium couldn't assemble (broken rings, missing members) stay generic wetland on the map
             stats['products']['wetlands']['unassembled'] = handler.reedbeds_tagged - handler.reedbeds
             # districts osmium couldn't assemble (cut by the extract's edge, broken rings) have no name; the map names others
@@ -852,6 +945,8 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
                               'tiles': product['tiles'], 'features': product['features']}
             if name == 'inspection':
                 datasets[name]['nearby_complete'] = product['incomplete_relations'] == 0
+            if name == 'points':
+                datasets[name]['kinds'] = [kind for kind, _ in POINT_KINDS]  # what Polku reads as mapped or not here, never as missing
             if name == 'trails' and 'cycleway' in TRAIL_HIGHWAYS:
                 datasets[name]['cycleways'] = True
             if name == 'nls':
