@@ -1,8 +1,11 @@
-# Polku road cycling: brouter.de's fastbike-lowtraffic, plus two variables.
+# Polku road cycling: brouter.de's fastbike-lowtraffic, plus two variables and one price.
 # Stock BRouter costs primary/secondary/tertiary roads the same paved or not,
 # and many Finnish tertiary roads are gravel. unpaved_mainroad_factor (default
 # 1.0 = stock) multiplies the cost of unpaved main roads; Polku's "Paved only"
 # sets it high. avoid_ferries (default 0 = stock, #2108) is tools/make_profiles.py's FERRY.
+# A paved cycleway, or a footway or path designated for bikes, costs 1.0, as the quietest
+# road does (stock 1.3 and 1.2), so a route along a road with a foot and cycle path beside
+# it (kevyen liikenteen väylä) takes the path (#86). An unpaved cycleway stays at 1.3.
 # Uploaded to the routing server under a fixed versioned id
 # (js/styles.js); regenerate from the stock profile if that one changes.
 #
@@ -263,7 +266,7 @@ assign costfactor
   switch    highway=steps                             switch allow_steps 120 10000
   switch    route=ferry                               switch allow_ferries ( switch avoid_ferries 8.5 5.67 ) 10000
   switch    highway=bridleway                         5
-  switch    highway=cycleway                          1.3
+  switch    highway=cycleway                          switch isunpaved 1.3 1.0
   switch    isresidentialorliving                     switch isunpaved 10 1.2
   switch    highway=service                           switch isunpaved 10 1.2
   switch or highway=track or highway=road or highway=path highway=footway
@@ -272,7 +275,7 @@ assign costfactor
    switch tracktype=grade3 10.0
    switch tracktype=grade4 20.0
    switch tracktype=grade5 30.0
-   switch or bicycle=designated bicycle_road=yes switch isunpaved 3 1.2
+   switch or bicycle=designated bicycle_road=yes switch isunpaved 3 1.0
    switch ispaved 2.0 switch isunpaved 15.0 5.0
   10.0
 
