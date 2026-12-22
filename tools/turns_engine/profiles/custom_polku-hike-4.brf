@@ -1,5 +1,5 @@
 # Polku: brouter.de's hiking-mountain, plus "short cuts through ways marked private" (Hike, Run, Trail run).
-# allow_private = 0 is the stock profile. With 1, ways and gates marked access=private
+# allow_private = 0 is the stock profile, but for foot=private (#197, tools/make_profiles.py). With 1, ways and gates marked access=private
 # (and foot=private) may be used at a cost, so a route takes one only where it saves a
 # real distance; access=no and foot=no stay closed. OpenStreetMap's private usually means
 # closed (factory and military sites, house yards, roads closed by a sign), so this is the
@@ -180,9 +180,9 @@ assign bikeaccess
                             1
               not or bicycle=private or bicycle=no bicycle=dismount
 
-assign footaccess     or issidewalk
-                      or and bikeaccess  not foot=no|use_sidepath
-                      or bicycle=dismount
+assign footaccess     or and issidewalk not foot=private
+                      or and bikeaccess  not foot=no|use_sidepath|private
+                      or and bicycle=dismount not foot=private
                       switch foot=      defaultaccess    switch foot=private allow_private not foot=no|use_sidepath
 
 assign isprivate     and allow_private or access=private foot=private
@@ -191,7 +191,7 @@ assign isprivate     and allow_private or access=private foot=private
 assign faint_penalty switch avoid_faint ( add ( switch trail_visibility=no 2 switch trail_visibility=horrible 1.5 switch trail_visibility=bad 0.7 0 )
                                          add ( switch obstacle=fallen_tree 1 switch obstacle=vegetation 0.5 0 ) switch surface=mud 0.5 0 ) 0
 
-assign accesspenalty switch footaccess ( add faint_penalty switch isprivate private_penalty 0 ) switch bikeaccess 4 switch foot=use_sidepath 10 switch any_hiking_route 12 switch any_cycleroute 16 100000
+assign accesspenalty switch footaccess ( add faint_penalty switch isprivate private_penalty 0 ) switch and bikeaccess not foot=private 4 switch foot=use_sidepath 10 switch any_hiking_route 12 switch any_cycleroute 16 100000
 
 assign badoneway = 0
 assign onewaypenalty = 0
@@ -480,12 +480,12 @@ assign bikeaccess
                         1
 
 assign footaccess
-       or bicycle=dismount
+       or and bicycle=dismount not foot=private
           switch foot=
                  defaultaccess
                  switch foot=no 0 switch foot=private allow_private 1
 
-assign initialcost switch or bikeaccess footaccess ( add ( switch and avoid_faint barrier=log|fallen_tree|windfall|debris 150 0 ) switch and allow_private or access=private foot=private 300 0 ) 1000000
+assign initialcost switch or and bikeaccess not foot=private footaccess ( add ( switch and avoid_faint barrier=log|fallen_tree|windfall|debris 150 0 ) switch and allow_private or access=private foot=private 300 0 ) 1000000
 
 #############################################################################################
 # ****) Offroad_factor ( ported MTB_factor from bicycle Trekking profile

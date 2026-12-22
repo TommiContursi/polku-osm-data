@@ -1,5 +1,5 @@
 # Polku: brouter.de's gravel, plus "short cuts through ways marked private" (Gravel).
-# allow_private = 0 is the stock profile. With 1, ways and gates marked access=private
+# allow_private = 0 is the stock profile, but for paved streets (#86, tools/make_profiles.py). With 1, ways and gates marked access=private
 # (and bicycle=private) may be used at a cost, so a route takes one only where it saves a
 # real distance; access=no and bicycle=no stay closed. OpenStreetMap's private usually means
 # closed (factory and military sites, house yards, roads closed by a sign), so this is the
@@ -287,8 +287,8 @@ assign costfactor
     switch    highway=road                                      2.8
     switch    highway=unclassified switch not any_cycleroute    2.6 1.4
     switch    highway=living_street                             2.5
-    switch    highway=service switch service=                   2.4 3.0
-    switch    highway=residential switch not maxspeed=30        2.2 1.8
+    switch    highway=service switch service=                   ( switch is_paved 2.6 2.4 ) 3.0
+    switch    highway=residential switch not maxspeed=30        ( switch is_paved 2.6 2.2 ) ( switch is_paved 2.4 1.8 )
     switch    highway=track                                     1.0
     switch    highway=path                                      pathpenalty
     switch    highway=steps                                     stepspenalty
