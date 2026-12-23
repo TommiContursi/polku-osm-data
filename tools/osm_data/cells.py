@@ -105,9 +105,10 @@ def cut(header, metadata, tiles, get_bytes, target, root=(0, 0, 0)):
     kept = {key: metadata[key] for key in KEPT if key in metadata}
     for quadrant, group in sorted(quadrants(tiles, header['min_zoom'], target or TARGET, root).items()):
         data = cell(get_bytes, {t: tiles[t] for t in group}, quadrant, kept, (header['tile_type'], header['tile_compression']))
-        back = Reader(MemorySource(data))
-        require(all(back.get(*tileid_to_zxy(t)) == get_bytes(*tiles[t]) for t in group)
-                and back.header()['addressed_tiles_count'] == len(group), f'Cell {quadrant} differs from its archive')
+        source = MemorySource(data)
+        back = directory(source, Reader(source).header())
+        require(back.keys() == set(group) and all(source(*back[t]) == get_bytes(*tiles[t]) for t in group),
+                f'Cell {quadrant} differs from its archive')
         yield quadrant, data
 
 
