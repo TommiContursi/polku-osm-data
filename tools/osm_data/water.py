@@ -12,6 +12,7 @@ Polku's hidden map draws it, and the hazards, rapids, river barriers, locks, por
 and the copies' install-hosting, upload, candidate, promote and restore (extract.py)."""
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -21,8 +22,10 @@ import multiprocessing
 import os
 import shutil
 from pathlib import Path
+import posixpath
 import struct
 import sys
+import time
 import zlib
 
 if not __package__:
@@ -35,8 +38,9 @@ from rasterio.features import rasterize
 from rasterio.transform import Affine
 import shapely
 
-from tools.osm_data import basemap, extract, mml, publish
+from tools.osm_data import basemap, builder, cells as cells_module, extract, mml, publish
 from tools.osm_data.publish import require
+from tools.osm_data.routing import stamp
 
 DATA = Path(__file__).resolve().parents[2] / 'data'
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures'
@@ -105,7 +109,7 @@ def mvt(data, wanted):
         if number != 3:
             continue
         name = next(v for n, v in mml.fields(layer) if n == 1).decode()  # (the name comes first: the rest isn't read)
-        if name not in out:
+        if name not in out or name == 'transportation' and b'pier' not in layer:  # (only its piers are drawn)
             continue
         parts = list(mml.fields(layer))
         keys = [v.decode() for n, v in parts if n == 3]
@@ -297,6 +301,12 @@ def hazard_shapes(found):
             else:
                 clear.append(disc(x, y, CLEAR_ABOVE if kind == 'above' else CLEAR_POINT))
             continue
+        if el['type'] == 'relation':  # (the planet's: a reef or shoal of several ways)
+            shape = relation_area(el)
+            if shape is not None and not shape.is_empty:
+                y = shape.bounds[1]
+                (rapids if kind == 'rapids' else clear).append(shape.buffer(0 if kind == 'rapids' else max(1.5, cells(CLEAR_EDGE, y))))
+            continue
         line = line_of(el)
         if len(line) < 2:
             continue
@@ -333,6 +343,12 @@ def barrier_shapes(found):
             elif kind == 'lock':
                 locks.append(disc(x, y, LOCK_M))
             continue
+        if el['type'] == 'relation':
+            shape = relation_area(el)
+            if shape is not None and not shape.is_empty and kind != 'portage':
+                metres = BARRIER_M if kind in BARRIER_KINDS else LOCK_M
+                (barrier if kind in BARRIER_KINDS else locks).append(shape.buffer(max(1.5, cells(metres, shape.bounds[1]))))
+            continue
         line = line_of(el)
         if len(line) < 2:
             continue
@@ -343,6 +359,13 @@ def barrier_shapes(found):
         else:
             portage.append(band([line], 2 * max(1.5, cells(PORTAGE_M, line[0][1])), 'round', 'round'))
     return points, barrier, locks, portage
+
+
+def relation_area(el):
+    """A multipolygon's area from its member ways, or None."""
+    ways = [m for m in el.get('members', []) if m.get('type') == 'way']
+    outers = stitch([line_of(m) for m in ways if m.get('role') != 'inner'])
+    return evenodd(outers + stitch([line_of(m) for m in ways if m.get('role') == 'inner'])) if outers else None
 
 
 def reed_shapes(found):
@@ -362,10 +385,7 @@ def reed_shapes(found):
             if rings:
                 out.append(evenodd(rings))
         elif el['type'] == 'relation':
-            ways = [m for m in el.get('members', []) if m.get('type') == 'way']
-            outers = stitch([line_of(m) for m in ways if m.get('role') != 'inner'])
-            if outers:
-                out.append(evenodd(outers + stitch([line_of(m) for m in ways if m.get('role') == 'inner'])))
+            out.append(relation_area(el))
     return [s for s in out if s is not None and not s.is_empty]
 
 
@@ -516,8 +536,11 @@ class Shapes:
         self.shapes = np.array([s for s in shapes if s is not None and not s.is_empty], dtype=object)
         self.tree = shapely.STRtree(self.shapes)
 
+    def crossing(self, x0, y0, side):
+        return self.tree.query(shapely.box(x0, y0, x0 + side, y0 + side))
+
     def burn(self, x0, y0, side):
-        hits = self.tree.query(shapely.box(x0, y0, x0 + side, y0 + side))
+        hits = self.crossing(x0, y0, side)
         if not len(hits):
             return None
         return rasterize([(s, 1) for s in self.shapes[hits]], (side, side), transform=Affine.translation(x0, y0),
@@ -589,6 +612,17 @@ def block(args):
     x10, y10 = args
     done, children = [], {}
     osm = STATE['osm']
+    # nothing but open sea, or land with no water: drawn and packed once for all such blocks
+    alike = {ofm_tile(x10 * 16 + i, y10 * 16 + j) for j in range(16) for i in range(16)}
+    seen = {osm.get((x10 * 8 + dx, y10 * 8 + dy), NONE) for dy in range(8) for dx in range(8)}
+    key = 'block', *alike, *seen
+    if len(key) == 3 and not any(len(s.crossing(x10 * SIZE * 8, y10 * SIZE * 8, SIZE * 8)) for s in STATE['shapes'].values()):
+        if key not in STATE['memo']:
+            planes = {'water': water_cells(ofm_tile, x10 * 8 * SIZE, y10 * 8 * SIZE, SIZE, SIZE)}
+            STATE['memo'][key] = [encode(p, coverage_bits(openfreemap=WHOLE, osm=key[2])) for p in (
+                planes, coarser({(dx, dy): planes for dy in range(8) for dx in range(8)}))]
+        fine, coarse = STATE['memo'][key]
+        return [(Z, x10 * 8 + dx, y10 * 8 + dy, fine) for dy in range(8) for dx in range(8)] + [(COARSE, x10, y10, coarse)]
     for dy in range(8):
         for dx in range(8):
             x, y = x10 * 8 + dx, y10 * 8 + dy
@@ -716,14 +750,50 @@ def osm_shapes(folder=None):
     folder = Path(folder or SOURCES / 'osm')
     found = {kind: sorted(folder.glob(f'*/{kind}/*.pmtiles')) for kind in PRODUCTS}
     release = json.loads((folder / 'release.json').read_text()) if (folder / 'release.json').exists() else None
-    clear, rapids = hazard_shapes(elements(found['hazards']))
-    points, barrier, locks, portage = barrier_shapes(elements(found['barriers']))
-    reeds = reed_shapes(elements(found['wetlands']))
+    return *plane_shapes(*(elements(found[kind]) for kind in PRODUCTS)), release
+
+
+def plane_shapes(hazards, barriers, wetlands):
+    """The planes' shapes from the products' elements, and the barriers' points."""
+    clear, rapids = hazard_shapes(hazards)
+    points, barrier, locks, portage = barrier_shapes(barriers)
     return {'clear': clear, 'rapids': rapids, 'barrier': barrier, 'locks': locks, 'portage': portage,
-            'reeds': reeds}, points, release
+            'reeds': reed_shapes(wetlands)}, points
 
 
 FORK = multiprocessing.get_context('fork')  # the workers share the shapes rather than each pickling them
+
+
+def draw(ofm, found, shapes, points, level):
+    """The blocks' tiles, {zoom: {tile id: bytes}}, from OpenFreeMap's archive and the planes' shapes, the barriers'
+    points drawn bank to bank. `level`: the OSM data's coverage of each tile."""
+    open_state(ofm, {}, {})
+    with FORK.Pool(os.cpu_count()) as pool:
+        for k, drawn in enumerate(pool.imap_unordered(chord_job, points, 64), 1):
+            shapes['barrier'].extend(drawn)
+            if k % 2000 == 0:
+                print(f'{k} of {len(points)} barriers across their rivers', flush=True)
+    open_state(ofm, {name: Shapes(s) for name, s in shapes.items() if s}, level)
+    tiles = {Z: {}, COARSE: {}}
+    with FORK.Pool(os.cpu_count()) as pool:
+        for k, done in enumerate(pool.imap_unordered(block, found, 4), 1):
+            for z, x, y, data in done:
+                tiles[z][zxy_to_tileid(z, x, y)] = data
+            if k % 200 == 0:
+                print(f'{k} of {len(found)} blocks', flush=True)
+    return tiles
+
+
+def write(path, z, tiles, box):
+    west, south, east, north = box
+    with open(path, 'wb') as stream:
+        writer = Writer(stream)
+        for tile_id in sorted(tiles):
+            writer.write_tile(tile_id, tiles[tile_id])
+        writer.finalize({'tile_type': TileType.UNKNOWN, 'tile_compression': Compression.NONE,
+                         'min_lon_e7': round(west * 1e7), 'min_lat_e7': round(south * 1e7),
+                         'max_lon_e7': round(east * 1e7), 'max_lat_e7': round(north * 1e7)},
+                        {'name': f'Water, zoom {z}', 'attribution': CREDIT})
 
 
 def make(output, cover, now=None):
@@ -740,32 +810,12 @@ def make(output, cover, now=None):
     built = set(found)
     points = [p for p in points if (int(p[0] // (SIZE * 8)), int(p[1] // (SIZE * 8))) in built]
     level = levels(found, outlines(release['countries'])) if release else {}  # (no OSM data: its planes weren't looked at)
-    open_state(ofm, {}, {})
-    with FORK.Pool(os.cpu_count()) as pool:
-        for k, drawn in enumerate(pool.imap_unordered(chord_job, points, 64), 1):
-            shapes['barrier'].extend(drawn)
-            if k % 2000 == 0:
-                print(f'{k} of {len(points)} barriers across their rivers', flush=True)
-    open_state(ofm, {name: Shapes(s) for name, s in shapes.items() if s}, level)
+    tiles = draw(ofm, found, shapes, points, level)
     output.mkdir(parents=True)
-    tiles = {Z: {}, COARSE: {}}
-    with FORK.Pool(os.cpu_count()) as pool:
-        for k, done in enumerate(pool.imap_unordered(block, found, 4), 1):
-            for z, x, y, data in done:
-                tiles[z][zxy_to_tileid(z, x, y)] = data
-            if k % 200 == 0:
-                print(f'{k} of {len(found)} blocks', flush=True)
     west, south, east, north = bounds(found)
     counts = {}
     for z in (COARSE, Z):
-        with open(output / f'water-{z}.pmtiles', 'wb') as stream:
-            writer = Writer(stream)
-            for tile_id in sorted(tiles[z]):
-                writer.write_tile(tile_id, tiles[z][tile_id])
-            writer.finalize({'tile_type': TileType.UNKNOWN, 'tile_compression': Compression.NONE,
-                             'min_lon_e7': round(west * 1e7), 'min_lat_e7': round(south * 1e7),
-                             'max_lon_e7': round(east * 1e7), 'max_lat_e7': round(north * 1e7)},
-                            {'name': f'Water, zoom {z}', 'attribution': CREDIT})
+        write(output / f'water-{z}.pmtiles', z, tiles[z], (west, south, east, north))
         counts[z] = len(tiles[z])
     fields = {'source': {'openfreemap': source, 'osm': release}, 'attribution': CREDIT, 'license': 'ODbL',
               'planes': {name: {'id': i, 'bits': b} for name, (i, b) in PLANES.items()}, 'sources': SOURCE_BITS,
@@ -788,6 +838,108 @@ def places(folder=None):
     """The recorded places' windows (tools/fixtures/water-grids/), in world cells."""
     return shapely.union_all([shapely.box(*(v * CELLS for v in recorded(path)[0]['merc']))
                               for path in sorted(Path(folder or FIXTURES / 'water-grids').glob('*.bin.gz'))])
+
+
+# The world: every zoom-10 block there is, a part at a time (water-world.yml), its OSM planes from the planet (planet.py)
+
+ROOT, WORLD = 5, (-180, -85.0511, 180, 85.0511)  # a part is whole zoom-5 quadrants
+
+
+class Everywhere:
+    """levels() of the planet: it covers every tile whole."""
+    def get(self, *_):
+        return WHOLE
+
+
+def planet_shapes(folder, qx, qy):
+    """The planes' shapes, and the barriers' points, over a quadrant and a little round it."""
+    path = Path(folder) / f'{qx >> ROOT - 4}-{qy >> ROOT - 4}.jsonl.gz'
+    (west, north), (east, south) = corner(qx, qy, ROOT), corner(qx + 1, qy + 1, ROOT)
+    near, found = 0.05, []
+    if path.exists():
+        with gzip.open(path) as lines:
+            for el in map(json.loads, lines):
+                at = [el] if el['type'] == 'node' else el.get('geometry') or [p for m in el['members'] for p in m['geometry']]
+                if min(p['lon'] for p in at) < east + near and max(p['lon'] for p in at) > west - near and \
+                        min(p['lat'] for p in at) < north + near and max(p['lat'] for p in at) > south - near:
+                    found.append(el)
+    kinds = [builder.products('node' if el['type'] == 'node' else 'way', el['tags']) for el in found]
+    return plane_shapes(*([el for el, k in zip(found, kinds) if kind in k] for kind in ('hazards', 'barriers')),
+                        [el for el in found if builder.is_reedbed(el['tags'])])
+
+
+def world_part(output, part, parts, planet):
+    """The part-th of `parts` of the world: its cells in output/files/, by their SHA-256, and in output/rows-<part>.json
+    each zoom's rows of the index, with the cells' heads."""
+    remote = extract.Remote(basemap.PLANET.format(version=basemap.version()))
+    files, rows, ofm = output / 'files', {COARSE: [], Z: []}, output / 'ofm.pmtiles'
+    files.mkdir(parents=True)
+    count = {'quadrants': 0, 'tiles': 0, 'seconds': 0}
+    for qx, qy in [(i % 32, i // 32) for i in range(part, 4 ** ROOT, parts)]:
+        began, span = time.time(), 1 << 14 - ROOT
+        found = sorted((qx * 32 + dx, qy * 32 + dy) for dy in range(32) for dx in range(32))
+        # (a tile more all round, so a river's barrier at the edge is drawn whole)
+        wanted = sorted(zxy_to_tileid(14, x, y) for y in range(max(0, qy * span - 1), min(1 << 14, (qy + 1) * span + 1))
+                        for x in range(max(0, qx * span - 1), min(1 << 14, (qx + 1) * span + 1)))
+        extract.extract(remote, bounds(found), 14, ofm, {}, wanted)
+        fetched = time.time()
+        shapes, points = planet_shapes(planet, qx, qy)
+        x0, y0, side = qx * SIZE * 256, qy * SIZE * 256, SIZE * 256
+        points = [p for p in points if x0 <= p[0] < x0 + side and y0 <= p[1] < y0 + side]
+        tiles = draw(ofm, found, shapes, points, Everywhere())
+        for z in rows:
+            path = output / f'water-{z}.pmtiles'
+            write(path, z, tiles[z], bounds(found))
+            for quadrant, data in cells_module.cells(path, root=(ROOT, qx, qy)):
+                name = hashlib.sha256(data).hexdigest()
+                (files / f'{name}.pmtiles').write_bytes(data)
+                rows[z].append([*quadrant, len(data), name, base64.b64encode(cells_module.head(data)).decode()])
+            path.unlink()
+            count['tiles'] += len(tiles[z])
+        count['quadrants'] += 1
+        count['seconds'] = round(count['seconds'] + time.time() - began)
+        print(f'{qx},{qy}: fetched {ofm.stat().st_size / 1e6:.0f} MB in {fetched - began:.0f} s, built in {time.time() - fetched:.0f} s; '
+              f'{sum(r[3] for z in rows for r in rows[z]) / 1e6:.0f} MB so far', flush=True)
+        ofm.unlink()
+    (output / f'rows-{part}.json').write_text(json.dumps({'rows': rows, 'source': remote.url, 'timestamp': remote.modified(), **count}))
+
+
+def gather(folder, output, now=None):
+    """The world's release from its parts' rows-*.json in folder, laid out as on the host: each zoom's index and its
+    pages in output/files/, and the manifest, which names the cells the parts made."""
+    parts = [json.loads(p.read_text()) for p in sorted(Path(folder).glob('rows-*.json'))]
+    require(sum(p['quadrants'] for p in parts) == 4 ** ROOT and len({p['source'] for p in parts}) == 1, 'Parts are missing, or of two builds')
+    planet = json.loads((Path(folder) / 'planet.json').read_text())
+    now = now or datetime.now(timezone.utc)
+    release, files, datasets = now.strftime('%Y%m%dT%H%M%SZ'), Path(output) / 'files', {}
+    files.mkdir(parents=True)
+
+    def keep(path, body):
+        entry = publish.share({'path': path, 'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()})
+        (files / posixpath.basename(entry['url'])).write_bytes(body)
+        return entry
+
+    listed = [keep('LICENSE.txt', LICENSE.format(ofm=parts[0]['source'], osm=planet['url']).encode())]
+    for z in (COARSE, Z):
+        rows = sorted(r for p in parts for r in p['rows'][str(z)])
+        index, pages = cells_module.paged(rows, z)
+        listed.append(keep(f'water-{z}{publish.INDEX}', cells_module.encoded(index)))
+        named = []
+        for quadrant, page in pages.items():
+            body = cells_module.encoded(page)
+            named.append([*quadrant, len(body), hashlib.sha256(body).hexdigest()[:publish.PAGE_NAME]])
+            (files / f'{named[-1][4]}.json').write_bytes(body)
+        entry = listed[-1]
+        datasets[f'water-{z}'] = {'url': entry['url'], 'bytes': entry['bytes'], 'sha256': entry['sha256'], 'zoom': z,
+                                  'tiles': 4 ** z, 'format': publish.CELLS, 'pages': named}
+        print(f'zoom {z}: {len(rows):,} cells, {sum(r[3] for r in rows):,} bytes, {len(pages)} pages', flush=True)
+    result = publish.validate({
+        'schema': 1, 'release': release, 'built_at': stamp(now), 'zooms': [COARSE, Z], 'bounds': list(WORLD), 'datasets': datasets,
+        'files': listed, 'source': {'openfreemap': {'url': parts[0]['source'], 'timestamp': parts[0]['timestamp']}, 'osm': planet},
+        'attribution': CREDIT, 'license': 'ODbL', 'planes': {name: {'id': i, 'bits': b} for name, (i, b) in PLANES.items()},
+        'sources': SOURCE_BITS, 'tile_size': SIZE, 'format': VERSION})
+    (Path(output) / 'current.json').write_bytes(cells_module.encoded(publish.current(result)))
+    return result
 
 
 # The check: the release against the grids today's router drew
@@ -876,7 +1028,7 @@ def check(release, folder=FIXTURES / 'water-grids'):
 
 
 BOX = (-11.4, 54.5, 35.6, 81.1)  # west, south, east, north: the four countries' coverage, Svalbard and Jan Mayen too
-OWN = {'fetch', 'fetch-osm', 'places', 'check'}
+OWN = {'fetch', 'fetch-osm', 'places', 'check', 'world', 'gather'}
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] in OWN:
@@ -889,6 +1041,13 @@ if __name__ == '__main__':
         commands.add_parser('places', help="build the recorded places' windows, anywhere").add_argument('output', type=Path)
         checking = commands.add_parser('check')
         checking.add_argument('release', type=Path)
+        part = commands.add_parser('world', help="one part of the world's cells, the OSM planes from planet.py's folder")
+        part.add_argument('output', type=Path)
+        part.add_argument('--part', required=True, help='which part of how many: 0/20 is the first of twenty')
+        part.add_argument('--planet', type=Path, required=True)
+        gathering = commands.add_parser('gather', help="the world's index and manifest from its parts' rows and planet.json")
+        gathering.add_argument('parts', type=Path)
+        gathering.add_argument('output', type=Path)
         args = parser.parse_args()
         try:
             if args.command == 'fetch':
@@ -899,6 +1058,10 @@ if __name__ == '__main__':
                 fetch_osm()
             elif args.command == 'places':
                 make(args.output, places())
+            elif args.command == 'world':
+                world_part(args.output, *map(int, args.part.split('/')), args.planet)
+            elif args.command == 'gather':
+                gather(args.parts, args.output)
             else:
                 check(args.release)
         except Exception as error:

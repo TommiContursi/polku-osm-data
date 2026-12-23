@@ -43,10 +43,10 @@ def directory(get_bytes, header):
     return tiles
 
 
-def quadrants(tiles, zoom, target):
+def quadrants(tiles, zoom, target, root=(0, 0, 0)):
     """{(z, x, y): [tile ids]}: a quadrant splits in four while its tiles hold more than target bytes, a tile the
     archive stores once for several places counting once, as in the cell."""
-    cut, stack = {}, [(0, 0, 0, sorted(tiles))]
+    cut, stack = {}, [(*root, sorted(tiles))]
     while stack:
         z, x, y, group = stack.pop()
         if z < zoom and sum(length for _, length in {tiles[t] for t in group}) > target:
@@ -98,12 +98,12 @@ def cell(get_bytes, tiles, quadrant, metadata, kind):
     return out.getvalue()
 
 
-def cut(header, metadata, tiles, get_bytes, target):
+def cut(header, metadata, tiles, get_bytes, target, root=(0, 0, 0)):
     """Each cell of an opened archive in index order, (quadrant, bytes), each read back tile for tile."""
     # The writer gzips its directories and metadata: with a timestamp in them, every cell would change every run
     require(gzip.compress(b'')[4:8] == bytes(4), 'Cells need gzip without timestamps, as in Python 3.14')
     kept = {key: metadata[key] for key in KEPT if key in metadata}
-    for quadrant, group in sorted(quadrants(tiles, header['min_zoom'], target or TARGET).items()):
+    for quadrant, group in sorted(quadrants(tiles, header['min_zoom'], target or TARGET, root).items()):
         data = cell(get_bytes, {t: tiles[t] for t in group}, quadrant, kept, (header['tile_type'], header['tile_compression']))
         back = Reader(MemorySource(data))
         require(all(back.get(*tileid_to_zxy(t)) == get_bytes(*tiles[t]) for t in group)
@@ -111,10 +111,11 @@ def cut(header, metadata, tiles, get_bytes, target):
         yield quadrant, data
 
 
-def cells(path, target=None):
-    """Each cell of the archive in index order, (quadrant, bytes)."""
+def cells(path, target=None, root=(0, 0, 0)):
+    """Each cell of the archive in index order, (quadrant, bytes). `root`: the quadrant all its tiles lie in, for an
+    archive that is one part of a whole (water.py's world), so no cell reaches into another part."""
     with archive(path) as opened:
-        yield from cut(*opened, target)
+        yield from cut(*opened, target, root)
 
 
 def head(data):
@@ -145,15 +146,16 @@ def index(path, target=None, page=None):
     """The archive's index, its zoom and each cell as [z, x, y, bytes, sha256], and its pages, {quadrant: page}: each
     an index of the cells in its quadrant whose rows add the cell's head in base64, so a reader that has the page reads
     a tile in one Range read. The cells lie beside them, as <sha256>.pmtiles."""
-    rows, heads = [], {}
     with archive(path) as opened:
-        for quadrant, data in cut(*opened, target):
-            rows.append([*quadrant, len(data), hashlib.sha256(data).hexdigest()])
-            heads[rows[-1][4]] = base64.b64encode(head(data)).decode()
-    zoom = opened[0]['min_zoom']
-    return ({'schema': 1, 'zoom': zoom, 'cells': rows},
-            {q: {'schema': 1, 'zoom': zoom, 'cells': [[*row, heads[row[4]]] for row in group]}
-             for q, group in pages(rows, page).items()})
+        rows = [[*quadrant, len(data), hashlib.sha256(data).hexdigest(), base64.b64encode(head(data)).decode()]
+                for quadrant, data in cut(*opened, target)]
+    return paged(rows, opened[0]['min_zoom'], page)
+
+
+def paged(rows, zoom, page=None):
+    """The index and its pages, as index() has them, of cells given as their rows with their heads."""
+    return ({'schema': 1, 'zoom': zoom, 'cells': [row[:5] for row in rows]},
+            {q: {'schema': 1, 'zoom': zoom, 'cells': group} for q, group in pages(rows, page).items()})
 
 
 def encoded(value):
