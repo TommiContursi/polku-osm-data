@@ -31,7 +31,7 @@ class Planet(unittest.TestCase):
                 planet.extract('planet', len(body), Path(folder) / 'out')
             got = {p.name[:-9]: [json.loads(line) for line in gzip.open(p)] for p in (Path(folder) / 'out').glob('*.jsonl.gz')}
         self.assertEqual(got, {
-            '8-5': [{'type': 'node', 'id': 1, 'tags': {'waterway': 'rapids'}, 'lon': 10.0, 'lat': 50.0},
+            '8-5': [{'type': 'node', 'id': 1, 'tags': {'waterway': 'rapids', 'name': 'x'}, 'lon': 10.0, 'lat': 50.0},
                     {'type': 'way', 'id': 10, 'tags': {'waterway': 'dam'}, 'geometry': [{'lon': 10.001, 'lat': 50.0}, {'lon': 10.001, 'lat': 50.001}]}],
             '5-8': [{'type': 'relation', 'id': 20, 'tags': {'natural': 'reef'}, 'members': [{'type': 'way', 'role': 'outer', 'geometry': [
                 {'lon': -60.0, 'lat': -3.0}, {'lon': -60.0, 'lat': -3.01}, {'lon': -60.01, 'lat': -3.0}, {'lon': -60.0, 'lat': -3.0}]}]}]})

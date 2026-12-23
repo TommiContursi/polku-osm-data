@@ -784,13 +784,13 @@ def draw(ofm, found, shapes, points, level):
     return tiles
 
 
-def write(path, z, tiles, box):
+def write(path, z, tiles, box, compression=Compression.NONE):
     west, south, east, north = box
     with open(path, 'wb') as stream:
         writer = Writer(stream)
         for tile_id in sorted(tiles):
             writer.write_tile(tile_id, tiles[tile_id])
-        writer.finalize({'tile_type': TileType.UNKNOWN, 'tile_compression': Compression.NONE,
+        writer.finalize({'tile_type': TileType.UNKNOWN, 'tile_compression': compression,
                          'min_lon_e7': round(west * 1e7), 'min_lat_e7': round(south * 1e7),
                          'max_lon_e7': round(east * 1e7), 'max_lat_e7': round(north * 1e7)},
                         {'name': f'Water, zoom {z}', 'attribution': CREDIT})
@@ -871,6 +871,7 @@ def planet_shapes(folder, qx, qy):
 def world_part(output, part, parts, planet):
     """The part-th of `parts` of the world: its cells in output/files/, by their SHA-256, and in output/rows-<part>.json
     each zoom's rows of the index, with the cells' heads."""
+    require((Path(planet) / 'planet.json').exists(), f'{planet} has no planet.json: run planet.py first')
     remote = extract.Remote(basemap.PLANET.format(version=basemap.version()))
     files, rows, ofm = output / 'files', {COARSE: [], Z: []}, output / 'ofm.pmtiles'
     files.mkdir(parents=True)
@@ -904,12 +905,44 @@ def world_part(output, part, parts, planet):
     (output / f'rows-{part}.json').write_text(json.dumps({'rows': rows, 'source': remote.url, 'timestamp': remote.modified(), **count}))
 
 
-def gather(folder, output, now=None):
-    """The world's release from its parts' rows-*.json in folder, laid out as on the host: each zoom's index and its
-    pages in output/files/, and the manifest, which names the cells the parts made."""
+NAMED = 11  # the zoom of the river barriers' own tiles
+
+
+def barrier_tiles(planet):
+    """The planet's river barriers, locks and portages with their kinds and names, for the app to name those on a
+    route: {tile: gzipped JSON}, as js/waterdata.js's barriersTile() keeps them, a tile only where there are some."""
+    tiles, seen = {}, set()
+    for path in sorted(Path(planet).glob('*.jsonl.gz')):
+        with gzip.open(path) as lines:
+            for el in map(json.loads, lines):
+                kind, name = barrier_kind(el['tags']), el['tags'].get('name', '')
+                if not kind or (el['type'], el['id']) in seen or el['type'] == 'node' and kind == 'portage':
+                    continue
+                seen.add((el['type'], el['id']))  # (an element is in every file it reaches)
+                for line in [[el]] if el['type'] == 'node' else [el['geometry']] if el['type'] == 'way' else [
+                        m['geometry'] for m in el['members'] if m['role'] != 'inner']:
+                    if len(line) < 2 and el['type'] != 'node':
+                        continue
+                    at = [(x / SIZE / 2 ** (Z - NAMED), y / SIZE / 2 ** (Z - NAMED)) for x, y in (world(p['lon'], p['lat']) for p in line)]
+                    xs, ys = [int(x) for x, _ in at], [int(y) for _, y in at]
+                    for x in range(min(xs), max(xs) + 1):
+                        for y in range(min(ys), max(ys) + 1):
+                            tile = tiles.setdefault((x, y), {'points': [], 'areas': []})
+                            if el['type'] == 'node':
+                                tile['points'].append([el['lon'], el['lat'], kind, *([name] if name else [])])
+                            else:
+                                tile['areas'].append({'kind': kind, **({'name': name} if name else {}), 'coords': [[p['lon'], p['lat']] for p in line]})
+    return {zxy_to_tileid(NAMED, x, y): gzip.compress(json.dumps(tile, ensure_ascii=False, separators=(',', ':')).encode(), mtime=0)
+            for (x, y), tile in tiles.items()}
+
+
+def gather(folder, planet, output, now=None):
+    """The world's release from its parts' rows-*.json in folder and planet.py's folder, laid out as on the host: the
+    river barriers' cells, each dataset's index and its pages in output/files/, and the manifest, which names the cells
+    the parts made."""
     parts = [json.loads(p.read_text()) for p in sorted(Path(folder).glob('rows-*.json'))]
     require(sum(p['quadrants'] for p in parts) == 4 ** ROOT and len({p['source'] for p in parts}) == 1, 'Parts are missing, or of two builds')
-    planet = json.loads((Path(folder) / 'planet.json').read_text())
+    source = json.loads((Path(planet) / 'planet.json').read_text())
     now = now or datetime.now(timezone.utc)
     release, files, datasets = now.strftime('%Y%m%dT%H%M%SZ'), Path(output) / 'files', {}
     files.mkdir(parents=True)
@@ -919,23 +952,30 @@ def gather(folder, output, now=None):
         (files / posixpath.basename(entry['url'])).write_bytes(body)
         return entry
 
-    listed = [keep('LICENSE.txt', LICENSE.format(ofm=parts[0]['source'], osm=planet['url']).encode())]
-    for z in (COARSE, Z):
-        rows = sorted(r for p in parts for r in p['rows'][str(z)])
+    listed = [keep('LICENSE.txt', LICENSE.format(ofm=parts[0]['source'], osm=source['url']).encode())]
+    named, archive, rows = barrier_tiles(planet), Path(output) / 'barriers.pmtiles', []
+    write(archive, NAMED, named, WORLD, Compression.GZIP)
+    for quadrant, data in cells_module.cells(archive):
+        rows.append([*quadrant, len(data), hashlib.sha256(data).hexdigest(), base64.b64encode(cells_module.head(data)).decode()])
+        (files / f'{rows[-1][4]}.pmtiles').write_bytes(data)
+    archive.unlink()
+    sets = {('barriers', NAMED): (rows, len(named))} | {
+        ('water', z): (sorted(r for p in parts for r in p['rows'][str(z)]), 4 ** z) for z in (COARSE, Z)}
+    for (name, z), (rows, count) in sets.items():
         index, pages = cells_module.paged(rows, z)
-        listed.append(keep(f'water-{z}{publish.INDEX}', cells_module.encoded(index)))
-        named = []
+        listed.append(keep(f'{name}-{z}{publish.INDEX}', cells_module.encoded(index)))
+        listing = []
         for quadrant, page in pages.items():
             body = cells_module.encoded(page)
-            named.append([*quadrant, len(body), hashlib.sha256(body).hexdigest()[:publish.PAGE_NAME]])
-            (files / f'{named[-1][4]}.json').write_bytes(body)
+            listing.append([*quadrant, len(body), hashlib.sha256(body).hexdigest()[:publish.PAGE_NAME]])
+            (files / f'{listing[-1][4]}.json').write_bytes(body)
         entry = listed[-1]
-        datasets[f'water-{z}'] = {'url': entry['url'], 'bytes': entry['bytes'], 'sha256': entry['sha256'], 'zoom': z,
-                                  'tiles': 4 ** z, 'format': publish.CELLS, 'pages': named}
-        print(f'zoom {z}: {len(rows):,} cells, {sum(r[3] for r in rows):,} bytes, {len(pages)} pages', flush=True)
+        datasets[f'{name}-{z}'] = {'url': entry['url'], 'bytes': entry['bytes'], 'sha256': entry['sha256'], 'zoom': z,
+                                  'tiles': count, 'format': publish.CELLS, 'pages': listing}
+        print(f'{name}-{z}: {len(rows):,} cells, {sum(r[3] for r in rows):,} bytes, {len(pages)} pages', flush=True)
     result = publish.validate({
         'schema': 1, 'release': release, 'built_at': stamp(now), 'zooms': [COARSE, Z], 'bounds': list(WORLD), 'datasets': datasets,
-        'files': listed, 'source': {'openfreemap': {'url': parts[0]['source'], 'timestamp': parts[0]['timestamp']}, 'osm': planet},
+        'files': listed, 'source': {'openfreemap': {'url': parts[0]['source'], 'timestamp': parts[0]['timestamp']}, 'osm': source},
         'attribution': CREDIT, 'license': 'ODbL', 'planes': {name: {'id': i, 'bits': b} for name, (i, b) in PLANES.items()},
         'sources': SOURCE_BITS, 'tile_size': SIZE, 'format': VERSION})
     (Path(output) / 'current.json').write_bytes(cells_module.encoded(publish.current(result)))
@@ -1045,8 +1085,9 @@ if __name__ == '__main__':
         part.add_argument('output', type=Path)
         part.add_argument('--part', required=True, help='which part of how many: 0/20 is the first of twenty')
         part.add_argument('--planet', type=Path, required=True)
-        gathering = commands.add_parser('gather', help="the world's index and manifest from its parts' rows and planet.json")
+        gathering = commands.add_parser('gather', help="the world's index and manifest from its parts' rows and planet.py's folder")
         gathering.add_argument('parts', type=Path)
+        gathering.add_argument('planet', type=Path)
         gathering.add_argument('output', type=Path)
         args = parser.parse_args()
         try:
@@ -1061,7 +1102,7 @@ if __name__ == '__main__':
             elif args.command == 'world':
                 world_part(args.output, *map(int, args.part.split('/')), args.planet)
             elif args.command == 'gather':
-                gather(args.parts, args.output)
+                gather(args.parts, args.planet, args.output)
             else:
                 check(args.release)
         except Exception as error:

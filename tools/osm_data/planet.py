@@ -38,7 +38,7 @@ TAGS = [('waterway', v) for v in ('dam', 'weir', 'waterfall', 'lock_gate', 'port
     ('lock', 'yes'), ('canoe', 'portage'), ('portage', 'yes'), ('wetland', 'reedbed'), ('natural', 'rock'),
     ('natural', 'reef'), ('natural', 'shoal'), ('seamark:type', 'rock'), ('seamark:type', 'obstruction'),
     ('seamark:type', 'wreck')]  # what builder.products() and is_reedbed() take, for libosmium to leave out the rest
-KEEP = {'waterway', 'lock', 'canoe', 'portage', 'natural', 'wetland', 'seamark:type', 'seamark:rock:water_level',
+KEEP = {'name', 'waterway', 'lock', 'canoe', 'portage', 'natural', 'wetland', 'seamark:type', 'seamark:rock:water_level',
         'seamark:obstruction:water_level'}
 FORK = multiprocessing.get_context('fork')
 
@@ -218,8 +218,9 @@ def extract(url, size, out):
             if (x, y) not in files:
                 files[x, y] = gzip.open(out / f'{x}-{y}.jsonl.gz', 'wb', 6)
             files[x, y].write(body)
-        for k, v in element['tags'].items():
-            count[f'{k}={v}'] = count.get(f'{k}={v}', 0) + 1
+        for tag in element['tags'].items():
+            if tag in TAGS:
+                count['='.join(tag)] = count.get('='.join(tag), 0) + 1
 
     for number, tags, (x, y) in nodes:
         keep({'type': 'node', 'id': number, 'tags': tags, 'lon': round(x / 1e7, 6), 'lat': round(y / 1e7, 6)}, [(x / 1e7, y / 1e7)])
@@ -233,7 +234,7 @@ def extract(url, size, out):
     for f in files.values():
         f.close()
     counts = {'nodes': len(nodes), 'ways': len(tagged), 'relations': len(rels)}
-    record = {'url': url, 'bytes': size, 'elements': counts, 'tags': {k: v for k, v in sorted(count.items()) if tuple(k.split('=', 1)) in TAGS}}
+    record = {'url': url, 'bytes': size, 'elements': counts, 'tags': count}
     (out / 'planet.json').write_text(json.dumps(record, sort_keys=True))
     print(json.dumps(record), flush=True)
 

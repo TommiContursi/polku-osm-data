@@ -114,12 +114,17 @@ jobs:
         run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt -r tools/osm_data/requirements.txt
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
         with:
+          pattern: part-*
           path: parts
           merge-multiple: true
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: planet
+          path: planet
       - name: Make the index and the pointer
         shell: bash
         run: |
-          python tools/osm_data/water.py gather parts demo | tee -a "$GITHUB_STEP_SUMMARY"
+          python tools/osm_data/water.py gather parts planet demo | tee -a "$GITHUB_STEP_SUMMARY"
           python -c "import json,glob; d=[json.load(open(f)) for f in sorted(glob.glob('parts/rows-*.json'))]; print('- seconds a part:', [p['seconds'] for p in d], '- tiles:', sum(p['tiles'] for p in d))" | tee -a "$GITHUB_STEP_SUMMARY"
           wc -c demo/current.json | tee -a "$GITHUB_STEP_SUMMARY"
           cp parts/files/* demo/files/

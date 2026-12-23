@@ -196,12 +196,20 @@ class World(unittest.TestCase):
             folder = Path(work)
             (folder / 'planet.json').write_text('{"url": "https://b/planet.osm.pbf"}')
             for k in (1, 0):
-                self.assertRaises(ValueError, W.gather, folder, folder / 'none')
+                self.assertRaises(ValueError, W.gather, folder, folder, folder / 'none')
                 rows = {'10': [[5, k, 0, 9, 'a' * 64, 'aGVhZA==']], '13': [[6, k, 0, 9, 'b' * 64, 'aGVhZA==']]}
                 (folder / f'rows-{k}.json').write_text(json.dumps({**part, 'rows': rows}))
-            W.gather(folder, folder / 'out')
+            fall = json.dumps({'type': 'node', 'id': 3, 'lon': -72.5, 'lat': -51.7, 'tags': {'waterway': 'waterfall', 'name': 'Salto'}})
+            for name in ('4-10', '4-11'):  # (one on the edge is in both files, and named once)
+                with gzip.open(folder / f'{name}.jsonl.gz', 'wt') as out:
+                    out.write(fall + '\n')
+            W.gather(folder, folder, folder / 'out')
             pointer = json.loads((folder / 'out/current.json').read_text())
-            index = json.loads((folder / 'out/files' / pointer['datasets']['water-13']['url'].split('/')[-1]).read_text())
+            at = lambda name: json.loads((folder / 'out/files' / pointer['datasets'][name]['url'].split('/')[-1]).read_text())
+            index, (row,) = at('water-13'), at('barriers-11')['cells']
+            with cells.archive(folder / 'out/files' / f'{row[4]}.pmtiles') as (_, _, tiles, get_bytes):
+                (place,) = tiles.values()
+                self.assertEqual(json.loads(gzip.decompress(get_bytes(*place))), {'points': [[-72.5, -51.7, 'waterfall', 'Salto']], 'areas': []})
         self.assertEqual([row[:3] for row in index['cells']], [[6, 0, 0], [6, 1, 0]])
 
 
