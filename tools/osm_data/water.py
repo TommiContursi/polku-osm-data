@@ -882,7 +882,11 @@ def world_part(output, part, parts, planet):
         # (a tile more all round, so a river's barrier at the edge is drawn whole)
         wanted = sorted(zxy_to_tileid(14, x, y) for y in range(max(0, qy * span - 1), min(1 << 14, (qy + 1) * span + 1))
                         for x in range(max(0, qx * span - 1), min(1 << 14, (qx + 1) * span + 1)))
-        extract.extract(remote, bounds(found), 14, ofm, {}, wanted)
+        count['quadrants'] += 1
+        try:
+            extract.extract(remote, bounds(found), 14, ofm, {}, wanted)
+        except extract.NoTiles:  # the middle of Antarctica: no cells, as there's no map
+            continue
         fetched = time.time()
         shapes, points = planet_shapes(planet, qx, qy)
         x0, y0, side = qx * SIZE * 256, qy * SIZE * 256, SIZE * 256
@@ -897,7 +901,6 @@ def world_part(output, part, parts, planet):
                 rows[z].append([*quadrant, len(data), name, base64.b64encode(cells_module.head(data)).decode()])
             path.unlink()
             count['tiles'] += len(tiles[z])
-        count['quadrants'] += 1
         count['seconds'] = round(count['seconds'] + time.time() - began)
         print(f'{qx},{qy}: fetched {ofm.stat().st_size / 1e6:.0f} MB in {fetched - began:.0f} s, built in {time.time() - fetched:.0f} s; '
               f'{sum(r[3] for z in rows for r in rows[z]) / 1e6:.0f} MB so far', flush=True)
@@ -905,6 +908,8 @@ def world_part(output, part, parts, planet):
     (output / f'rows-{part}.json').write_text(json.dumps({'rows': rows, 'source': remote.url, 'timestamp': remote.modified(), **count}))
 
 
+# cells a page of the world's indexes: a phone's first leg waits for a page of each zoom, 45 kB rather than 180
+WORLD_PAGE = 32
 NAMED = 11  # the zoom of the river barriers' own tiles
 
 
@@ -962,7 +967,7 @@ def gather(folder, planet, output, now=None):
     sets = {('barriers', NAMED): (rows, len(named))} | {
         ('water', z): (sorted(r for p in parts for r in p['rows'][str(z)]), 4 ** z) for z in (COARSE, Z)}
     for (name, z), (rows, count) in sets.items():
-        index, pages = cells_module.paged(rows, z)
+        index, pages = cells_module.paged(rows, z, WORLD_PAGE)
         listed.append(keep(f'{name}-{z}{publish.INDEX}', cells_module.encoded(index)))
         listing = []
         for quadrant, page in pages.items():

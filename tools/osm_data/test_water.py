@@ -6,6 +6,7 @@ import json
 import struct
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -189,6 +190,15 @@ class World(unittest.TestCase):
                          {'clear': 1, 'rapids': 0, 'barrier': 1, 'locks': 0, 'portage': 0, 'reeds': 1})
         self.assertEqual(len(points), 1)
         self.assertTrue(shapes['clear'][0].contains(W.shapely.Point(*W.world(1.205, 44.805))))
+
+    def test_a_quadrant_with_no_map_is_counted_and_has_no_cells(self):
+        remote = SimpleNamespace(url='https://a/tiles.pmtiles', modified=lambda: 't')
+        with tempfile.TemporaryDirectory() as work, patch.object(W.extract, 'Remote', return_value=remote), \
+                patch.object(W.basemap, 'version', return_value='v'), patch.object(W.extract, 'extract', side_effect=W.extract.NoTiles):
+            (Path(work) / 'planet.json').write_text('{}')
+            W.world_part(Path(work) / 'out', 840, 1024, work)
+            part = json.loads((Path(work) / 'out/rows-840.json').read_text())
+        self.assertEqual((part['quadrants'], part['rows']), (1, {'10': [], '13': []}))
 
     def test_the_parts_become_one_release_and_a_missing_part_none(self):
         part = {'source': 'https://a/tiles.pmtiles', 'timestamp': 't', 'quadrants': 512, 'tiles': 1, 'seconds': 1}
