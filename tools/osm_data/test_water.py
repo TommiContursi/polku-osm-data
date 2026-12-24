@@ -5,6 +5,8 @@ import gzip
 import json
 import struct
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -75,6 +77,12 @@ def square(x0, y0, x1, y1, clockwise=True):
 
 def joined(wet, a, b):
     return W.joined(wet.astype(np.uint8), a, b)
+
+
+class Jobs(unittest.TestCase):
+    def test_the_weekly_jobs_need_no_osmium(self):
+        code = "import sys; sys.modules['osmium'] = None; import tools.osm_data.water"
+        subprocess.run([sys.executable, '-c', code], check=True, cwd=Path(__file__).resolve().parents[2])
 
 
 class WaterPlane(unittest.TestCase):

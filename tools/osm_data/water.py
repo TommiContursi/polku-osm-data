@@ -37,7 +37,7 @@ from rasterio.features import rasterize
 from rasterio.transform import Affine
 import shapely
 
-from tools.osm_data import basemap, builder, cells as cells_module, extract, mml, publish
+from tools.osm_data import basemap, cells as cells_module, extract, mml, publish
 from tools.osm_data.publish import require
 from tools.osm_data.routing import stamp
 
@@ -854,6 +854,7 @@ class Everywhere:
 
 def planet_shapes(folder, qx, qy):
     """The planes' shapes, and the barriers' points, over a quadrant and a little round it."""
+    from tools.osm_data import builder  # (it needs osmium, which the four countries' jobs don't install)
     path = Path(folder) / f'{qx >> ROOT - 4}-{qy >> ROOT - 4}.jsonl.gz'
     (west, north), (east, south) = corner(qx, qy, ROOT), corner(qx + 1, qy + 1, ROOT)
     near, found = 0.05, []
