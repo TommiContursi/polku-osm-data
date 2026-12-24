@@ -569,6 +569,10 @@ where all its water cells have it, a cheaper one (`portage`, `surveyed`) where a
 class. The OSM data counts as looked at in the countries the release has all three products for. Its manifest adds
 `planes`, `sources`, `tile_size` and `format`, and its `source` has OpenFreeMap's `version` and the OSM release's.
 
+The whole world's release (`water.py world`, `gather` and `upload-world`) has the same two datasets, with OpenStreetMap
+looked at everywhere, and `barriers-11`: zoom-11 tiles of gzipped JSON, `points` as `[lon, lat, kind, name]` and `areas` as
+`{kind, name, coords}`, of dams, weirs, falls, locks and portages.
+
 `water.py check` reads the water planes today's router drew (`tools/fixtures/water-grids/`, recorded by Polku's
 `tools/water_probe.py --record`): at each place at least 99 % of the cells agree on water, and the leg's ends are
 joined by water wherever today's grid joins them.

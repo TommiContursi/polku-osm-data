@@ -148,6 +148,8 @@ def cut(directory, manifest):
     result = json.loads(json.dumps(manifest))
     files = {f['path']: f for f in result['files']}
     for dataset in result['datasets'].values():
+        if dataset.get('format') == CELLS:  # built as cells (water.py's gather()): they and its pages lie in directory
+            continue
         archive = dataset['url']
         print(f'Cut {archive} into cells', flush=True)
         index, pages = cells.index(directory / archive, page=cells.TRAIL_PAGE if dataset.get('kind') == 'trailtiles' else None)
@@ -966,10 +968,11 @@ def upload_once(directory, raw, manifest, resume, folder, budget, again):
                     raise error from None  # it isn't: what stopped the rename counts, such as a dropped connection
                 require(size == entry['bytes'], 'Shared file differs: ' + where)
                 channel.remove(staged)
-        # a search index's files, as the release folder holds them
+        # a search index's files, or a release's built as cells, as the release folder holds them
         here = [(where, entry, partial((directory / entry['path']).open, 'rb'))
                 for where, entry in send_cells.items() if (directory / entry['path']).exists()]
-        at_once(ftp, here, send_shared)
+        for start in range(0, len(here), BATCH):  # (a channel that fails slows only its batch)
+            at_once(ftp, here[start:start + BATCH], send_shared)
         for where, _, _ in here:
             del send_cells[where]
         quiet_since = time.monotonic()  # the last request on this connection

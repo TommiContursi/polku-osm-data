@@ -22,7 +22,6 @@ import multiprocessing
 import os
 import shutil
 from pathlib import Path
-import posixpath
 import struct
 import sys
 import time
@@ -48,6 +47,8 @@ SOURCES = Path('water-sources')  # ofm-14.pmtiles, and the OSM release's cells i
 COUNTRIES = ('finland', 'sweden', 'norway', 'estonia')
 FOLDER = 'polku-water'
 BUDGET = 3 * 1024**3
+WORLD_FOLDER = 'polku-water-world'  # the whole world's (gather()), beside the four countries' weekly one
+WORLD_BUDGET = 28 * 1024**3  # three releases of 8.6 GB: the live one, the one before it and a candidate
 Z, COARSE, SIZE = 13, 10, 512
 CELLS = SIZE << Z  # cells across the world at zoom 13
 EXTENT = 4096
@@ -942,23 +943,21 @@ def barrier_tiles(planet):
 
 
 def gather(folder, planet, output, now=None):
-    """The world's release from its parts' rows-*.json in folder and planet.py's folder, laid out as on the host: the
-    river barriers' cells, each dataset's index and its pages in output/files/, and the manifest, which names the cells
-    the parts made."""
+    """The world's release from its parts' rows-*.json in folder and planet.py's folder: the river barriers' cells, each
+    dataset's index and its pages, and the manifest. The upload finds the cells the parts made beside them, in output."""
     parts = [json.loads(p.read_text()) for p in sorted(Path(folder).glob('rows-*.json'))]
     require(sum(p['quadrants'] for p in parts) == 4 ** ROOT and len({p['source'] for p in parts}) == 1, 'Parts are missing, or of two builds')
     source = json.loads((Path(planet) / 'planet.json').read_text())
     now = now or datetime.now(timezone.utc)
-    release, files, datasets = now.strftime('%Y%m%dT%H%M%SZ'), Path(output) / 'files', {}
-    files.mkdir(parents=True)
+    release, files, datasets = now.strftime('%Y%m%dT%H%M%SZ'), Path(output), {}
+    files.mkdir(parents=True, exist_ok=True)
 
     def keep(path, body):
-        entry = publish.share({'path': path, 'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()})
-        (files / posixpath.basename(entry['url'])).write_bytes(body)
-        return entry
+        (files / path).write_bytes(body)
+        return {'path': path, 'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}
 
     listed = [keep('LICENSE.txt', LICENSE.format(ofm=parts[0]['source'], osm=source['url']).encode())]
-    named, archive, rows = barrier_tiles(planet), Path(output) / 'barriers.pmtiles', []
+    named, archive, rows = barrier_tiles(planet), files / 'barriers.pmtiles', []
     write(archive, NAMED, named, WORLD, Compression.GZIP)
     for quadrant, data in cells_module.cells(archive):
         rows.append([*quadrant, len(data), hashlib.sha256(data).hexdigest(), base64.b64encode(cells_module.head(data)).decode()])
@@ -975,7 +974,7 @@ def gather(folder, planet, output, now=None):
             listing.append([*quadrant, len(body), hashlib.sha256(body).hexdigest()[:publish.PAGE_NAME]])
             (files / f'{listing[-1][4]}.json').write_bytes(body)
         entry = listed[-1]
-        datasets[f'{name}-{z}'] = {'url': entry['url'], 'bytes': entry['bytes'], 'sha256': entry['sha256'], 'zoom': z,
+        datasets[f'{name}-{z}'] = {'url': entry['path'], 'bytes': entry['bytes'], 'sha256': entry['sha256'], 'zoom': z,
                                   'tiles': count, 'format': publish.CELLS, 'pages': listing}
         print(f'{name}-{z}: {len(rows):,} cells, {sum(r[3] for r in rows):,} bytes, {len(pages)} pages', flush=True)
     result = publish.validate({
@@ -983,8 +982,28 @@ def gather(folder, planet, output, now=None):
         'files': listed, 'source': {'openfreemap': {'url': parts[0]['source'], 'timestamp': parts[0]['timestamp']}, 'osm': source},
         'attribution': CREDIT, 'license': 'ODbL', 'planes': {name: {'id': i, 'bits': b} for name, (i, b) in PLANES.items()},
         'sources': SOURCE_BITS, 'tile_size': SIZE, 'format': VERSION})
-    (Path(output) / 'current.json').write_bytes(cells_module.encoded(publish.current(result)))
+    (files / 'manifest.json').write_bytes(cells_module.encoded(result))
     return result
+
+
+def like_live(manifest, live):
+    """A build that lost a tenth of a zoom's cells or of a tag's elements since the live release isn't a change in the
+    world but a source that came back in part: it isn't uploaded."""
+    for name, dataset in live['datasets'].items():  # (an index's bytes go by its cells)
+        require(manifest['datasets'].get(name, {}).get('bytes', 0) >= 0.9 * dataset['bytes'], f'{name} is much smaller than the live release\'s')
+    tags = manifest['source']['osm']['tags']
+    for tag, count in live['source']['osm']['tags'].items():
+        require(tags.get(tag, 0) >= 0.9 * count - 10, f'{tag}: {tags.get(tag, 0):,} elements, {count:,} in the live release')
+
+
+def upload_world(directory):
+    """The world's release, its cells beside it, as the candidate in its own folder."""
+    require(os.environ.get('OSM_CELLS') == 'true', 'The tiles go up in cells: set OSM_CELLS=true')
+    url = publish.product_url(publish.public_url(os.environ.get('OSM_PUBLIC_URL', '')), WORLD_FOLDER)
+    live = publish.found(url + '/current.json')
+    if live:
+        like_live(json.loads((directory / 'manifest.json').read_bytes()), json.loads(live))
+    publish.upload(directory, folder=WORLD_FOLDER, budget=WORLD_BUDGET)
 
 
 # The check: the release against the grids today's router drew
@@ -1073,7 +1092,7 @@ def check(release, folder=FIXTURES / 'water-grids'):
 
 
 BOX = (-11.4, 54.5, 35.6, 81.1)  # west, south, east, north: the four countries' coverage, Svalbard and Jan Mayen too
-OWN = {'fetch', 'fetch-osm', 'places', 'check', 'world', 'gather'}
+OWN = {'fetch', 'fetch-osm', 'places', 'check', 'world', 'gather', 'upload-world'}
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] in OWN:
@@ -1094,6 +1113,7 @@ if __name__ == '__main__':
         gathering.add_argument('parts', type=Path)
         gathering.add_argument('planet', type=Path)
         gathering.add_argument('output', type=Path)
+        commands.add_parser('upload-world', help="upload gather's release as the candidate").add_argument('directory', type=Path)
         args = parser.parse_args()
         try:
             if args.command == 'fetch':
@@ -1108,6 +1128,8 @@ if __name__ == '__main__':
                 world_part(args.output, *map(int, args.part.split('/')), args.planet)
             elif args.command == 'gather':
                 gather(args.parts, args.planet, args.output)
+            elif args.command == 'upload-world':
+                upload_world(args.directory)
             else:
                 check(args.release)
         except Exception as error:
