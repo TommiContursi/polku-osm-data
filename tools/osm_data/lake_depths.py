@@ -44,8 +44,8 @@ def zooms(depths, lake):
         own.setdefault(i, set()).add(depth)
     keep = {i: shown(found) for i, found in own.items() if i is not None}
     far = {i: {d for d in found if near(d, 10) or near(d, 9.144)} for i, found in own.items()}
-    for i, some in keep.items():
-        far[i] = far[i] or {sorted(some)[len(some) // 2]}
+    for i in keep:
+        far[i] = far[i] or {sorted(own[i])[(len(own[i]) - 1) // 2]}
     return [10 if d in far[i] else 12 if i is None or d in keep[i] else 16 for d, i in zip(depths, lake)]
 
 
