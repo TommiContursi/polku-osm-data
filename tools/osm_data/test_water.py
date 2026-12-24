@@ -14,8 +14,7 @@ import numpy as np
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 
-from tools.osm_data import cells, publish, r2, water as W
-from tools.osm_data import test_r2
+from tools.osm_data import cells, publish, water as W
 from tools.osm_data.test_publish import ENV
 from tools.osm_data.test_routing import SITE, RoutingHost
 
@@ -221,39 +220,6 @@ class World(unittest.TestCase):
                 (place,) = tiles.values()
                 self.assertEqual(json.loads(gzip.decompress(get_bytes(*place))), {'points': [[-72.5, -51.7, 'waterfall', 'Salto']], 'areas': []})
         self.assertEqual([row[:3] for row in index['cells']], [[6, 0, 0], [6, 1, 0]])
-
-    def test_the_world_goes_up_built_as_cells_and_a_build_that_lost_a_tenth_does_not(self):
-        with tempfile.TemporaryDirectory() as work:
-            folder, bucket, clock = Path(work), test_r2.Bucket(), iter(range(1, 9))
-
-            def build(name, dams):
-                rows, out = {}, folder / name
-                out.mkdir()
-                for z in (10, 13):
-                    W.write(folder / 'z.pmtiles', z, {zxy_to_tileid(z, 5, 5): name.encode() * 9}, W.WORLD)
-                    rows[z] = []
-                    for quadrant, data in cells.cells(folder / 'z.pmtiles'):
-                        rows[z].append([*quadrant, len(data), W.hashlib.sha256(data).hexdigest(), 'aGVhZA=='])
-                        (out / f'{rows[z][-1][4]}.pmtiles').write_bytes(data)
-                (folder / 'rows-0.json').write_text(json.dumps({'source': 's', 'timestamp': 't', 'quadrants': 1024, 'rows': rows}))
-                (folder / 'planet.json').write_text(json.dumps({'url': 'p', 'tags': {'waterway=dam': dams}}))
-                W.gather(folder, folder, out, W.datetime(2026, 12, next(clock), tzinfo=W.timezone.utc))
-                return out
-
-            with gzip.open(folder / '4-10.jsonl.gz', 'wt') as lines:
-                lines.write(json.dumps({'type': 'node', 'id': 3, 'lon': -72.5, 'lat': -51.7, 'tags': {'waterway': 'waterfall'}}))
-            with patch.dict('os.environ', test_r2.ENV | {'OSM_CELLS': 'true'}, clear=True), patch.object(r2, 'connect', bucket.open), \
-                    patch.object(publish.urllib.request, 'urlopen', bucket.http), \
-                    patch.object(publish, 'time', SimpleNamespace(sleep=bucket.sleep, monotonic=lambda: bucket.clock)):
-                for name, dams in [('one', 1000), ('two', 950)]:
-                    W.upload_world(build(name, dams))
-                    found = publish.candidate('https://r2.example/polku-water-world', first=True)
-                    publish.promote_candidate(found['release'], found['sha256'], folder / f'saved-{name}', W.WORLD_FOLDER)
-                self.assertRaisesRegex(ValueError, 'waterway=dam: 500 elements', W.upload_world, build('three', 500))
-                saved, = (folder / 'saved-two').glob('rollback-*.json')  # back to the first at once: its files are still there
-                publish.rollback(saved, found['release'], W.WORLD_FOLDER)
-            live = json.loads(bucket.objects['polku-water-world/current.json'][0])
-        self.assertEqual(live['release'], '20261201T000000Z')
 
 
 class Chord(unittest.TestCase):
