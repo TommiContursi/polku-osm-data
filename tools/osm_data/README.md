@@ -165,6 +165,23 @@ cycleway.
 `measurements.json` has the build's ways, times and tile sizes under `trailtiles`. `health.py` needs each zoom read by
 Polku's browser check.
 
+## Lit tiles and uphill tiles
+
+The bundle makes two more sets beside the trail tiles, each from an archive the countries already have.
+
+- `littiles-<z>.pmtiles`, z9 to z13, from `lit` (`littiles.py`, Polku #2134): every way whose `lit` tag says lit or
+  unlit, one layer `lit`, one property `lit` (1 or 0), read as Polku's `js/lit.js` reads the tag. A way with no `lit`, or
+  another value, isn't in them: unknown is never unlit. None is dropped or thinned at any zoom; ways of the same state
+  that meet are joined, and the lower zooms are drawn to half a pixel.
+- `uptiles-<z>.pmtiles`, z12 and z13, from `trails` (`uphill.py`, Polku #1828): the trails' uphill difficulty, one layer
+  `uphill`, graded as Polku's `js/uphill.js` does on the phone, but on Polku's terrain copy at its z12 (`polku-terrain`).
+  A line runs uphill and carries `cls` (0-5), `grade` (percent), `wf` (the trail's width factor, where it isn't 1) and
+  `osm` (true where `mtb:scale:uphill` decided). Where the terrain copy has no tile there is no line. The bundle makes
+  them only with `--terrain`, the terrain copy's `current.json`.
+
+Their datasets are like the trail tiles' (`kind` `littiles` and `uptiles`), and `measurements.json` and `health.py` treat
+them the same way.
+
 ## Local geometry format
 
 `geometry.compile_geometry()` compiles a reference-complete source subset and

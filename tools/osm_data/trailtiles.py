@@ -27,10 +27,9 @@ MAX_TILE = 2 * 1024**2  # gzip bytes: a tile above it fails the build rather tha
 # walls and tree rows at 14 only, as Polku's style draws them
 TRACK_ZOOM, WAY_ZOOM, FENCE_ZOOM = 10, 12, 14
 EARLY = [(300, 10), (100, 11)]  # metres a way needs to be in from that zoom
-TIPPECANOE = ['-l', LAYER, '-Z', str(ZOOMS[0]), '-z', str(ZOOMS[-1]),
-              '-r1', '--no-feature-limit', '--no-tile-size-limit',  # every way at every zoom it's given
-              '--simplify-only-low-zooms',  # zoom 14 keeps every node: the map overzooms it to 18
-              '--preserve-input-order', '--no-progress-indicator', '--quiet', '--force']
+TIPPECANOE = ['-r1', '--no-feature-limit', '--no-tile-size-limit',  # every way at every zoom it's given
+              '--simplify-only-low-zooms',  # the last zoom keeps every node: the map overzooms it to 18
+              '--no-progress-indicator', '--quiet', '--force']
 
 # Polku's js/trails.js, wayFeature() and fenceFeature(): the same properties from the same tags
 VIS = {'excellent': 0, 'good': 0, 'intermediate': 1, 'medium': 1, 'moderate': 1, 'bad': 2, 'poor': 2, 'low': 2,
@@ -132,47 +131,55 @@ def ways(archives):
 def build(archives, output, *, attribution, tool='tippecanoe'):
     """`trailtiles-<z>.pmtiles` in the folder output, one zoom each: {z: (file name, tiles)}, and the build's
     measurements."""
+    return tile(ways(archives), output, 'trailtiles', LAYER, ZOOMS, ['--preserve-input-order'], attribution=attribution, tool=tool)
+
+
+def tile(features, output, name, layer, zooms, options, *, attribution, tool='tippecanoe'):
+    """The features as vector tiles, one layer, `<name>-<z>.pmtiles` in the folder output: {z: (file name, tiles)}, and
+    the build's measurements."""
     started = time.monotonic()
     output = Path(output)
-    require(shutil.which(tool), f'{tool} is needed for the trail tiles')
+    require(shutil.which(tool), f'{tool} is needed for the vector tiles')
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         lines = Path(tmp) / 'ways.geojsonl'
         count = 0
         with open(lines, 'w') as stream:
-            for f in ways(archives):
+            for f in features:
                 stream.write(json.dumps(f, separators=(',', ':')) + '\n')
                 count += 1
         read = time.monotonic()
         whole = Path(tmp) / 'all.pmtiles'
-        subprocess.run([tool, *TIPPECANOE, '-n', 'Polku trails', '-A', attribution, '-o', str(whole), str(lines)], check=True)
+        if count:  # (tippecanoe fails on none, as in a small test extract)
+            subprocess.run([tool, *TIPPECANOE, *options, '-l', layer, '-Z', str(zooms[0]), '-z', str(zooms[-1]),
+                            '-n', f'Polku {layer}', '-A', attribution, '-o', str(whole), str(lines)], check=True)
         tiled = time.monotonic()
-        counts, sizes = split(whole, output, attribution)
+        counts, sizes = split(whole, output, name, layer, zooms, attribution) if count else ({}, {})
     return counts, {'ways': count, 'read_seconds': read - started, 'tippecanoe_seconds': tiled - read,
                     'seconds': time.monotonic() - started, 'tile_gzip_bytes': sizes}
 
 
-def split(whole, output, attribution):
+def split(whole, output, name, layer, zooms, attribution):
     """The archive's zooms as one-zoom archives in output: {z: (file name, tiles)} and each zoom's tile sizes."""
-    by_zoom = {z: [] for z in ZOOMS}
+    by_zoom = {z: [] for z in zooms}
     with open(whole, 'rb') as stream:
         for (z, x, y), data in all_tiles(MmapSource(stream)):
-            require(len(data) <= MAX_TILE, f'Trail tile {z}/{x}/{y} is {len(data)} bytes')
+            require(len(data) <= MAX_TILE, f'{name} {z}/{x}/{y} is {len(data)} bytes')
             by_zoom[z].append((zxy_to_tileid(z, x, y), data))
         header = Reader(MmapSource(stream)).header()
     counts, sizes = {}, {}
     for z, tiles in by_zoom.items():
         if not tiles:  # (a zoom with no ways, as in a small test extract: no archive, and readers find no tiles there)
             continue
-        name = f'trailtiles-{z}.pmtiles'
-        with open(output / name, 'wb') as stream:
+        path = f'{name}-{z}.pmtiles'
+        with open(output / path, 'wb') as stream:
             writer = Writer(stream)
-            for tile, data in sorted(tiles):
-                writer.write_tile(tile, data)
+            for t, data in sorted(tiles):
+                writer.write_tile(t, data)
             writer.finalize({'tile_type': TileType.MVT, 'tile_compression': Compression.GZIP,
                              **{k: header[k] for k in ('min_lon_e7', 'min_lat_e7', 'max_lon_e7', 'max_lat_e7')}},
-                            {'name': f'Polku trails, zoom {z}', 'attribution': attribution,
-                             'vector_layers': [{'id': LAYER, 'minzoom': z, 'maxzoom': z}]})
-        counts[z] = (name, len(tiles))
+                            {'name': f'Polku {layer}, zoom {z}', 'attribution': attribution,
+                             'vector_layers': [{'id': layer, 'minzoom': z, 'maxzoom': z}]})
+        counts[z] = (path, len(tiles))
         ordered = sorted(len(d) for _, d in tiles)
         sizes[z] = {'tiles': len(ordered), 'bytes': sum(ordered), 'p50': ordered[len(ordered) // 2],
                     'p99': ordered[len(ordered) * 99 // 100], 'max': ordered[-1]}
