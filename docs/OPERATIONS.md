@@ -106,7 +106,7 @@ reads this layout: older code refuses such a candidate and changes nothing.
 cells of at most 1 MiB and writes their index, `<name>.cells.json`, beside the archive. The index goes
 up in the archive's place, and a cell goes to `files/` only when `files/` doesn't hold it yet: about a
 quarter of the bytes in a week (measured 2–8 Nov 2026). The cells go 4 at once over the connection's
-channels, in batches of 64. The cut takes some 15 minutes, and the first upload of cells sends every cell
+channels, or 32 at once to R2, in batches of 64. The cut takes some 15 minutes, and the first upload of cells sends every cell
 once; if it runs out of time, **resume-existing** goes on. Turn it on
 only once Polku's reader reads cells and its promotion is pinned to a commit that does: older readers
 don't accept the format.

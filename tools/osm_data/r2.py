@@ -34,6 +34,8 @@ def plain_errors(path):
 
 class R2Files:
     """A bucket has keys, not folders: a path is its key, and a folder is there while a key is under it."""
+    CHANNELS = 32  # files at once: over 4 each took about a second, 4 hours for the OSM data's 14,209 on 2026-12-21
+
     def __init__(self, client, bucket, path='/', made=None):
         self.client, self.bucket, self.path = client, bucket, path
         self.made = set() if made is None else made  # folders made on this connection, though nothing is in them yet
@@ -149,6 +151,7 @@ def connect(host, key_id, secret, bucket):
     import boto3  # only where R2 is used: the other jobs install SFTP's packages alone
     from botocore.config import Config
     # Checksums only where S3 needs them: the publisher reads every file back and hashes it
-    config = Config(request_checksum_calculation='when_required', response_checksum_validation='when_required')
+    config = Config(request_checksum_calculation='when_required', response_checksum_validation='when_required',
+                    max_pool_connections=R2Files.CHANNELS)
     return R2Files(boto3.client('s3', endpoint_url='https://' + host, region_name='auto', aws_access_key_id=key_id,
                                 aws_secret_access_key=secret, config=config), bucket)

@@ -48,7 +48,7 @@ SEARCH = 'search-gzt'  # a dataset whose url is a search index's root, which nam
 # SFTP channels at once on the one connection, gently on the host, for a release's many small files: each costs round
 # trips, not bandwidth
 CHANNELS = 4
-BATCH = 64  # cells cut again from an archive, sent 4 at once in batches of 64: at most 64 MiB in memory
+BATCH = 64  # cells cut again from an archive, sent several at once in batches of 64: at most 64 MiB in memory
 RECONNECTS = 5  # times a dropped connection reconnects, after a pause that doubles from 30 s, up to 5 minutes
 QUIET = 60  # s: the host closes an idle connection: an SSH keepalive this often, and an SFTP request during a cut
 ANSWER = 300  # s the host may take to answer an SFTP request: after that the connection counts as dropped
@@ -241,8 +241,8 @@ def hosted_named(ftp, manifest, present=None):
 
 
 def at_once(ftp, items, work):
-    """[work(channel, item)] for each item, in order, over CHANNELS channels of ftp's one SSH connection at once. A
-    channel's error (OSError, EOFError, paramiko's SSHException), opening it too, sends what's left one by one over ftp
+    """[work(channel, item)] for each item, in order, over several channels of ftp's one connection at once (CHANNELS, or
+    R2's own). A channel's error (OSError, EOFError, paramiko's SSHException), opening it too, sends what's left one by one over ftp
     itself, where a real error stops the run. Any other error, such as a file that differs, stops it at once."""
     items, done = list(items), {}
     if len(items) > 1:
@@ -253,7 +253,7 @@ def at_once(ftp, items, work):
                 print(f'A channel failed ({type(error).__name__}); the rest go one at a time', flush=True)
             failed.set()
         try:
-            for _ in range(min(CHANNELS, len(items))):
+            for _ in range(min(getattr(ftp, 'CHANNELS', CHANNELS), len(items))):
                 opened.append(ftp.channel())
                 free.put(opened[-1])
         except CHANNEL_ERRORS as error:
@@ -528,12 +528,15 @@ def verify_remote(ftp, base, manifest, raw):
 
 def in_place(ftp, base, manifest, raw):
     """Every file the release names, at its size. A rollback's release was hashed in full when it went up and never
-    changes, and the rollback has to finish while the map is broken: 8.5 GB read back didn't (Polku#1491)."""
-    def sized(channel, path, entry):
-        require(channel.size(path) == entry['bytes'], 'Release file size differs: ' + path)
+    changes, and the rollback has to finish while the map is broken: 8.5 GB read back didn't (Polku#1491). The shared
+    files' sizes come from one listing, as a release can name tens of thousands."""
+    have = maintenance.shared_files(ftp)
     for f in manifest['files']:
-        sized(ftp, place(manifest['release'], f) if 'url' in f else f"{base}/{f['path']}", f)
-    at_once(ftp, hosted_named(ftp, manifest), lambda channel, entry: sized(channel, place(manifest['release'], entry), entry))
+        path = place(manifest['release'], f) if 'url' in f else f"{base}/{f['path']}"
+        require((have.get(path) if 'url' in f else ftp.size(path)) == f['bytes'], 'Release file size differs: ' + path)
+    for entry in hosted_named(ftp, manifest):
+        path = place(manifest['release'], entry)
+        require(have.get(path) == entry['bytes'], 'Release file size differs: ' + path)
     verify_manifest(ftp, base, raw)
 
 
