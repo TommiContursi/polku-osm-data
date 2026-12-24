@@ -6,6 +6,7 @@ import json
 import struct
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -171,6 +172,54 @@ class Shapes(unittest.TestCase):
         self.assertTrue(found[1].contains(hole))
         self.assertFalse(found[2].contains(hole))
         self.assertAlmostEqual(found[0].area, found[2].area)
+
+
+class World(unittest.TestCase):
+    def test_a_part_takes_the_planets_elements_near_it_relations_too(self):
+        ring = lambda lon, lat: [{'lon': lon + a, 'lat': lat + b} for a, b in ((0, 0), (0.01, 0), (0.01, 0.01), (0, 0.01), (0, 0))]
+        near = lambda tags, lon=1.2, lat=44.8: {'type': 'relation', 'id': 1, 'tags': tags, 'members': [
+            {'type': 'way', 'role': 'outer', 'geometry': ring(lon, lat)}]}
+        elements = [near({'natural': 'reef'}), near({'waterway': 'dam'}), near({'natural': 'wetland', 'wetland': 'reedbed'}), near({'natural': 'reef'}, 40, 44),
+                    {'type': 'node', 'id': 2, 'lon': 1.2, 'lat': 44.8, 'tags': {'waterway': 'weir'}}]
+        with tempfile.TemporaryDirectory() as work:
+            with gzip.open(Path(work) / '8-5.jsonl.gz', 'wt') as out:
+                out.writelines(json.dumps(e) + '\n' for e in elements)
+            shapes, points = W.planet_shapes(work, 16, 11)
+            self.assertEqual(W.planet_shapes(work, 0, 0), ({k: [] for k in shapes}, []))  # (the sea has no file)
+        self.assertEqual({k: len(s) for k, s in shapes.items()},
+                         {'clear': 1, 'rapids': 0, 'barrier': 1, 'locks': 0, 'portage': 0, 'reeds': 1})
+        self.assertEqual(len(points), 1)
+        self.assertTrue(shapes['clear'][0].contains(W.shapely.Point(*W.world(1.205, 44.805))))
+
+    def test_a_quadrant_with_no_map_is_counted_and_has_no_cells(self):
+        remote = SimpleNamespace(url='https://a/tiles.pmtiles', modified=lambda: 't')
+        with tempfile.TemporaryDirectory() as work, patch.object(W.extract, 'Remote', return_value=remote), \
+                patch.object(W.basemap, 'version', return_value='v'), patch.object(W.extract, 'extract', side_effect=W.extract.NoTiles):
+            (Path(work) / 'planet.json').write_text('{}')
+            W.world_part(Path(work) / 'out', 840, 1024, work)
+            part = json.loads((Path(work) / 'out/rows-840.json').read_text())
+        self.assertEqual((part['quadrants'], part['rows']), (1, {'10': [], '13': []}))
+
+    def test_the_parts_become_one_release_and_a_missing_part_none(self):
+        part = {'source': 'https://a/tiles.pmtiles', 'timestamp': 't', 'quadrants': 512, 'tiles': 1, 'seconds': 1}
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            (folder / 'planet.json').write_text('{"url": "https://b/planet.osm.pbf"}')
+            for k in (1, 0):
+                self.assertRaises(ValueError, W.gather, folder, folder, folder / 'none')
+                rows = {'10': [[5, k, 0, 9, 'a' * 64, 'aGVhZA==']], '13': [[6, k, 0, 9, 'b' * 64, 'aGVhZA==']]}
+                (folder / f'rows-{k}.json').write_text(json.dumps({**part, 'rows': rows}))
+            fall = json.dumps({'type': 'node', 'id': 3, 'lon': -72.5, 'lat': -51.7, 'tags': {'waterway': 'waterfall', 'name': 'Salto'}})
+            for name in ('4-10', '4-11'):  # (one on the edge is in both files, and named once)
+                with gzip.open(folder / f'{name}.jsonl.gz', 'wt') as out:
+                    out.write(fall + '\n')
+            W.gather(folder, folder, folder / 'out')
+            at = lambda name: json.loads((folder / f'out/{name}.cells.json').read_text())
+            index, (row,) = at('water-13'), at('barriers-11')['cells']
+            with cells.archive(folder / 'out' / f'{row[4]}.pmtiles') as (_, _, tiles, get_bytes):
+                (place,) = tiles.values()
+                self.assertEqual(json.loads(gzip.decompress(get_bytes(*place))), {'points': [[-72.5, -51.7, 'waterfall', 'Salto']], 'areas': []})
+        self.assertEqual([row[:3] for row in index['cells']], [[6, 0, 0], [6, 1, 0]])
 
 
 class Chord(unittest.TestCase):

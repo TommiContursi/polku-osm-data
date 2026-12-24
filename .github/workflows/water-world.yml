@@ -1,0 +1,119 @@
+name: Polku water tiles, the world
+# The whole world's water tiles as Polku's candidate, in a folder of its own on R2 beside the four countries' weekly one
+# (water-data.yml). The planet's rocks, dams and reedbeds are read once, 20 jobs draw a part of the world each, and
+# the last one uploads the cells that changed. Nothing is live until Polku promotes it.
+run-name: Water tiles / the world
+
+on:
+  schedule:
+    - cron: '43 4 5 3,6,9,12 *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: water-world
+
+jobs:
+  planet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt
+      - name: Unit tests
+        run: python -m unittest tools.osm_data.test_planet tools.osm_data.test_water tools.osm_data.test_cells
+      - name: Read the planet
+        shell: bash
+        run: |
+          /usr/bin/time -v python tools/osm_data/planet.py planet 2> time.txt | tee -a "$GITHUB_STEP_SUMMARY" || { cat time.txt; exit 1; }
+          grep -E 'Elapsed|Maximum resident' time.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sb planet
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: planet
+          path: planet/
+          compression-level: 0
+          retention-days: 3
+
+  part:
+    needs: planet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt -r tools/osm_data/requirements.txt
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: planet
+          path: planet
+      - name: Draw the part's tiles
+        shell: bash
+        run: |
+          /usr/bin/time -v python tools/osm_data/water.py world out --part ${{ matrix.part }}/20 --planet planet 2> time.txt | grep -v ' blocks$' || { cat time.txt; exit 1; }
+          grep -E 'Elapsed|Maximum resident' time.txt
+          du -sb out/files
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: part-${{ matrix.part }}
+          path: |
+            out/files/
+            out/rows-*.json
+          compression-level: 0
+          retention-days: 2
+
+  copy:
+    needs: part
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    environment: osm-data-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: planet
+          path: planet
+      - name: Make the index and the manifest beside the parts' cells
+        shell: bash  # with pipefail
+        run: python tools/osm_data/water.py gather parts planet parts/files | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the cells that changed and name the candidate
+        env:
+          OSM_ALLOW_PUBLISH: 'true'
+          OSM_CELLS: 'true'
+          OSM_PUBLIC_URL: ${{ vars[contains(fromJSON(vars.R2_PRODUCTS || '[]'), 'water') && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python tools/osm_data/water.py upload-world parts/files

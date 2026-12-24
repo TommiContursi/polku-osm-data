@@ -109,11 +109,16 @@ def runs(spans):
     return out
 
 
+class NoTiles(ValueError):
+    """The archive has none of the tiles asked for."""
+
+
 def extract(remote, box, z, path, metadata, wanted=None):
     """The box's tiles at zoom z (or the tile IDs wanted, sorted) into a one-zoom archive at path, read back tile for
     tile; how many there are."""
     found = places(remote, wanted or ids(box, z))
-    require(found, f'No tiles at zoom {z} in {box}')
+    if not found:
+        raise NoTiles(f'No tiles at zoom {z} in {box}')
     reads = runs(found.values())
     run_of = {span: read for read in reads for span in read[2]}
     left, held = Counter(found.values()), {}  # a tile the archive stores once for several places is held till its last

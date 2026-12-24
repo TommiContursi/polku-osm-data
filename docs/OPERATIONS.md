@@ -553,6 +553,12 @@ Estonia. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md
 - **install-hosting**, once, for the SFTP host: makes `polku-water/` and puts a copy of `hosting.htaccess` in it.
 - A pull request that changes the job builds and checks the recorded places; labelled `water-build`, it builds
   everything and uploads nothing.
+- **The whole world**, `water-world.yml`, on the 5th of March, June, September and December and by hand: the same tiles
+  for the whole world, about 8.6 GB, as the candidate in a folder of its own, `polku-water-world/`, on R2 only and at
+  most 28 GiB. Its rocks, dams, rapids and reedbeds come from OpenStreetMap's weekly planet (`planet.py`), and it adds
+  the zoom-11 `barriers` tiles with the names of dams, falls and locks. 20 jobs draw a part each (about 40 minutes), and
+  the last one sends only the cells that changed. A build that lost a tenth of a zoom's cells or of a tag's elements
+  since the live release isn't uploaded.
 - When the map changes enough that a place falls under 99 %, and the tiles are right, record that place's grid again
   with Polku's `tools/water_probe.py --record` and keep only its water plane, as the fixtures do.
 
