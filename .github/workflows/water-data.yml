@@ -2,7 +2,7 @@ name: Polku water tiles
 run-name: Water tiles / ${{ github.event_name == 'workflow_dispatch' && inputs.operation || github.event_name == 'schedule' && 'copy' || 'test' }}
 
 # The paddling router's water tiles (Polku #2005), weekly on Friday, after Thursday's promotion of the OSM data: OpenFreeMap's zoom-14
-# water and the live OSM release's hazards, barriers and wetlands, built for Finland, Sweden, Norway and Estonia,
+# water, the live OSM release's hazards, barriers and wetlands and Kartverket's shoals, built for Finland, Sweden, Norway and Estonia,
 # checked against the grids today's router drew, and uploaded as a candidate in polku-water: to R2 once R2_PRODUCTS
 # names water, else to the SFTP host. A pull request builds and checks the recorded places; labelled water-build, it
 # builds everything and uploads nothing.
@@ -60,6 +60,7 @@ jobs:
         run: |
           python tools/osm_data/water.py fetch --places
           python tools/osm_data/water.py fetch-osm
+          python tools/osm_data/water.py fetch-shoals
           python tools/osm_data/water.py places release
           ls -l release
       - name: Check them against today's grids
@@ -83,6 +84,7 @@ jobs:
         run: |
           df -h .
           python tools/osm_data/water.py fetch-osm
+          python tools/osm_data/water.py fetch-shoals
           /usr/bin/time -v python tools/osm_data/water.py fetch --box "$BOX" 2> time.txt || { cat time.txt; exit 1; }
           grep -E 'Elapsed|Maximum resident' time.txt
           du -sb water-sources/*

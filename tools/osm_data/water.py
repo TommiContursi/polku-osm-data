@@ -2,10 +2,12 @@
 """Polku's water tiles (Polku #2005): what the paddling router reads, drawn ahead as 512-cell planes at zoom 13
 (about 5 m a cell at 60° N) and a coarse level at zoom 10, one PMTiles archive a zoom, uploaded in cells as a
 candidate in polku-water. This is the OpenStreetMap archive (ODbL): the water from OpenFreeMap's zoom-14 tiles, as
-Polku's hidden map draws it, and the hazards, rapids, river barriers, locks, portages and reedbeds of Polku's OSM data.
+Polku's hidden map draws it, and the hazards, rapids, river barriers, locks, portages and reedbeds of Polku's OSM data;
+and beside it, from Kartverket (CC BY 4.0), Norway's shoals under half a metre.
 
   fetch [--places]       OpenFreeMap's zoom-14 tiles under the blocks to build, into water-sources/ofm-14.pmtiles
   fetch-osm              the live OSM release's hazards, barriers and wetlands, into water-sources/osm/
+  fetch-shoals           Norway's shoals under half a metre, from Kartverket, into water-sources/shoals.json
   build RELEASE          the tiles from water-sources/, and the manifest
   places RELEASE         the same for the recorded places' windows only, anywhere (fetch --places first)
   check RELEASE          the release against the grids today's router drew (tools/fixtures/water-grids/)
@@ -16,6 +18,7 @@ import base64
 from datetime import datetime, timezone
 import gzip
 import hashlib
+import http.client
 import json
 import math
 import multiprocessing
@@ -25,6 +28,9 @@ from pathlib import Path
 import struct
 import sys
 import time
+from urllib.parse import urlencode
+import urllib.request
+from xml.etree import ElementTree
 import zlib
 
 if not __package__:
@@ -63,15 +69,17 @@ NAMES = {plane_id: name for name, (plane_id, _) in PLANES.items()}
 CHEAPER = {'portage', 'surveyed'}  # a coarse cell has these if any of its cells has; the costlier ones only if all do
 # what each pair of coverage bits says, a pair per source: the source wasn't looked at in the tile, in part of it, all
 NONE, PART, WHOLE = 0, 1, 2
-SOURCE_BITS = {'openfreemap': 0, 'osm': 1}
+SOURCE_BITS = {'openfreemap': 0, 'osm': 1, 'kartverket': 2}
 
 # metres, as js/water-search.js draws them
 CLEAR_POINT, CLEAR_ABOVE, CLEAR_EDGE = 25, 15, 15
+SHALLOW_M, SHALLOW_DEPTH, FEWEST_SHOALS = 20, 0.5, 70_000  # round a shoal under half a metre, as Polku draws Syke's soundings in Finland
 RAPIDS_M, BARRIER_M, LOCK_M, PORTAGE_M, CHORD_M = 40, 8, 25, 12, 400
 BARRIER_KINDS = {'dam', 'weir', 'waterfall'}
 
 MAGIC, VERSION = b'PWAT', 1
 CREDIT = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap'
+KARTVERKET = '© Kartverket'
 LICENSE = '''Polku's water tiles, OpenStreetMap archive: made by polku-osm-data from OpenStreetMap data, drawn as cells.
 
 The water: OpenFreeMap's vector tiles (https://openfreemap.org), its build {ofm}, zoom 14, drawn as js/water.js's
@@ -80,6 +88,10 @@ data, release {osm}.
 
 The data is © OpenStreetMap contributors, under the Open Database License: https://www.openstreetmap.org/copyright
 OpenFreeMap's tiles follow the OpenMapTiles schema, © OpenMapTiles, CC BY 4.0: https://www.openmaptiles.org/
+'''
+SHOALS_LICENSE = '''
+The `shallow` plane: made from Kartverket's Sjøkart - Dybdedata, its shoals under half a metre at chart datum, drawn as
+cells. © Kartverket, CC BY 4.0: https://creativecommons.org/licenses/by/4.0/. Not approved for navigation.
 '''
 
 
@@ -580,8 +592,9 @@ class Local:
         raise ValueError('Leaves nested deeper than 4')
 
 
-def open_state(ofm, shapes, osm_cover):
+def open_state(ofm, shapes, osm_cover, whole=('openfreemap',)):
     STATE.clear()
+    STATE['whole'] = dict.fromkeys(whole, WHOLE)  # the sources looked at for every tile
     STATE['ofm'] = Local(ofm)
     STATE['shapes'], STATE['osm'] = shapes, osm_cover
     STATE['memo'] = {}
@@ -620,7 +633,7 @@ def block(args):
     if len(key) == 3 and not any(len(s.crossing(x10 * SIZE * 8, y10 * SIZE * 8, SIZE * 8)) for s in STATE['shapes'].values()):
         if key not in STATE['memo']:
             planes = {'water': water_cells(ofm_tile, x10 * 8 * SIZE, y10 * 8 * SIZE, SIZE, SIZE)}
-            STATE['memo'][key] = [encode(p, coverage_bits(openfreemap=WHOLE, osm=key[2])) for p in (
+            STATE['memo'][key] = [encode(p, coverage_bits(**STATE['whole'], osm=key[2])) for p in (
                 planes, coarser({(dx, dy): planes for dy in range(8) for dx in range(8)}))]
         fine, coarse = STATE['memo'][key]
         return [(Z, x10 * 8 + dx, y10 * 8 + dy, fine) for dy in range(8) for dx in range(8)] + [(COARSE, x10, y10, coarse)]
@@ -629,10 +642,10 @@ def block(args):
             x, y = x10 * 8 + dx, y10 * 8 + dy
             planes = tile_planes(x, y)
             children[dx, dy] = planes
-            done.append((Z, x, y, encode(planes, coverage_bits(openfreemap=WHOLE, osm=osm.get((x, y), NONE)))))
+            done.append((Z, x, y, encode(planes, coverage_bits(**STATE['whole'], osm=osm.get((x, y), NONE)))))
     levels = [osm.get((x10 * 8 + dx, y10 * 8 + dy), NONE) for dy in range(8) for dx in range(8)]
     level = WHOLE if min(levels) == WHOLE else PART if max(levels) else NONE
-    done.append((COARSE, x10, y10, encode(coarser(children), coverage_bits(openfreemap=WHOLE, osm=level))))
+    done.append((COARSE, x10, y10, encode(coarser(children), coverage_bits(**STATE['whole'], osm=level))))
     return done
 
 
@@ -754,6 +767,44 @@ def osm_shapes(folder=None):
     return *plane_shapes(*(elements(found[kind]) for kind in PRODUCTS)), release
 
 
+WFS = 'https://wfs.geonorge.no/skwms1/wfs.dybdedata'  # Kartverket's Sjøkart - Dybdedata: Norway's sea, Svalbard's too
+DYBDEDATA = 'http://skjema.geonorge.no/SOSI/produktspesifikasjon/Dybdedata/20201001'
+
+
+def fetch_shoals():
+    """Norway's shoals (Grunne) under SHALLOW_DEPTH at chart datum, as [longitude, latitude], into SOURCES/shoals.json."""
+    query = {'service': 'WFS', 'version': '2.0.0', 'request': 'GetFeature', 'typeNames': 'app:Grunne',
+             'srsName': 'urn:ogc:def:crs:EPSG::4258', 'count': 1_000_000,
+             'filter': f'<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:app="{DYBDEDATA}"><fes:PropertyIsLessThan>'
+                       f'<fes:ValueReference>app:dybde</fes:ValueReference><fes:Literal>{SHALLOW_DEPTH}</fes:Literal>'
+                       '</fes:PropertyIsLessThan></fes:Filter>'}
+
+    def ask(kind, tries=2):
+        try:
+            with urllib.request.urlopen(f'{WFS}?{urlencode({**query, "resultType": kind})}', timeout=120) as answer:
+                return ElementTree.parse(answer).getroot()
+        except (OSError, http.client.HTTPException, ElementTree.ParseError) as error:
+            if tries == 1:
+                raise
+            print(f'Kartverket: {error}; one retry in a minute', flush=True)
+            time.sleep(60)
+            return ask(kind, tries - 1)
+
+    there = int(ask('hits').get('numberMatched'))  # (the answer itself doesn't say how many there should be)
+    points = [[float(v) for v in reversed(pos.text.split())]
+              for pos in ask('results').iter('{http://www.opengis.net/gml/3.2}pos')]
+    require(len(points) == there >= FEWEST_SHOALS, f'{len(points)} of {there} shoals came')
+    west, south, east, north = BOX
+    require(all(west < lon < east and south < lat < north for lon, lat in points), 'A shoal lies outside Norway')
+    SOURCES.mkdir(exist_ok=True)
+    (SOURCES / 'shoals.json').write_text(json.dumps(points))
+    print(f'{len(points)} shoals in Norway', flush=True)
+
+
+def shoal_shapes(points):
+    return [disc(*world(lon, lat), SHALLOW_M) for lon, lat in points]
+
+
 def plane_shapes(hazards, barriers, wetlands):
     """The planes' shapes from the products' elements, and the barriers' points."""
     clear, rapids = hazard_shapes(hazards)
@@ -774,7 +825,8 @@ def draw(ofm, found, shapes, points, level):
             shapes['barrier'].extend(drawn)
             if k % 2000 == 0:
                 print(f'{k} of {len(points)} barriers across their rivers', flush=True)
-    open_state(ofm, {name: Shapes(s) for name, s in shapes.items() if s}, level)
+    open_state(ofm, {name: Shapes(s) for name, s in shapes.items() if s}, level,
+               ('openfreemap', 'kartverket') if 'shallow' in shapes else ('openfreemap',))
     tiles = {Z: {}, COARSE: {}}
     with FORK.Pool(os.cpu_count()) as pool:
         for k, done in enumerate(pool.imap_unordered(block, found, 4), 1):
@@ -785,7 +837,7 @@ def draw(ofm, found, shapes, points, level):
     return tiles
 
 
-def write(path, z, tiles, box, compression=Compression.NONE):
+def write(path, z, tiles, box, compression=Compression.NONE, attribution=CREDIT):
     west, south, east, north = box
     with open(path, 'wb') as stream:
         writer = Writer(stream)
@@ -794,7 +846,7 @@ def write(path, z, tiles, box, compression=Compression.NONE):
         writer.finalize({'tile_type': TileType.UNKNOWN, 'tile_compression': compression,
                          'min_lon_e7': round(west * 1e7), 'min_lat_e7': round(south * 1e7),
                          'max_lon_e7': round(east * 1e7), 'max_lat_e7': round(north * 1e7)},
-                        {'name': f'Water, zoom {z}', 'attribution': CREDIT})
+                        {'name': f'Water, zoom {z}', 'attribution': attribution})
 
 
 def make(output, cover, now=None):
@@ -808,20 +860,21 @@ def make(output, cover, now=None):
     found = blocks(cover)
     require(found, 'No blocks to build')
     shapes, points, release = osm_shapes()
+    shapes['shallow'] = shoal_shapes(json.loads((SOURCES / 'shoals.json').read_text()))
     built = set(found)
     points = [p for p in points if (int(p[0] // (SIZE * 8)), int(p[1] // (SIZE * 8))) in built]
     level = levels(found, outlines(release['countries'])) if release else {}  # (no OSM data: its planes weren't looked at)
     tiles = draw(ofm, found, shapes, points, level)
     output.mkdir(parents=True)
     west, south, east, north = bounds(found)
-    counts = {}
+    counts, attribution = {}, f'{CREDIT} {KARTVERKET}'
     for z in (COARSE, Z):
-        write(output / f'water-{z}.pmtiles', z, tiles[z], (west, south, east, north))
+        write(output / f'water-{z}.pmtiles', z, tiles[z], (west, south, east, north), attribution=attribution)
         counts[z] = len(tiles[z])
-    fields = {'source': {'openfreemap': source, 'osm': release}, 'attribution': CREDIT, 'license': 'ODbL',
+    fields = {'source': {'openfreemap': source, 'osm': release, 'shoals': WFS}, 'attribution': attribution, 'license': 'ODbL',
               'planes': {name: {'id': i, 'bits': b} for name, (i, b) in PLANES.items()}, 'sources': SOURCE_BITS,
               'tile_size': SIZE, 'format': VERSION}
-    licence = LICENSE.format(ofm=source['version'], osm=release or 'none')
+    licence = LICENSE.format(ofm=source['version'], osm=release or 'none') + SHOALS_LICENSE
     return extract.manifest(output, 'water', counts, {'LICENSE.txt': licence.encode()}, fields,
                             (west, south, east, north), now or datetime.now(timezone.utc))
 
@@ -1093,7 +1146,7 @@ def check(release, folder=FIXTURES / 'water-grids'):
 
 
 BOX = (-11.4, 54.5, 35.6, 81.1)  # west, south, east, north: the four countries' coverage, Svalbard and Jan Mayen too
-OWN = {'fetch', 'fetch-osm', 'places', 'check', 'world', 'gather', 'upload-world'}
+OWN = {'fetch', 'fetch-osm', 'fetch-shoals', 'places', 'check', 'world', 'gather', 'upload-world'}
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] in OWN:
@@ -1103,6 +1156,7 @@ if __name__ == '__main__':
         fetching.add_argument('--box', default=','.join(map(str, BOX)), help='west,south,east,north in degrees')
         fetching.add_argument('--places', action='store_true', help="the recorded places' windows, anywhere")
         commands.add_parser('fetch-osm', help="the live OSM release's hazards, barriers and wetlands")
+        commands.add_parser('fetch-shoals', help="Norway's shoals under half a metre, from Kartverket")
         commands.add_parser('places', help="build the recorded places' windows, anywhere").add_argument('output', type=Path)
         checking = commands.add_parser('check')
         checking.add_argument('release', type=Path)
@@ -1123,6 +1177,8 @@ if __name__ == '__main__':
                 fetch(places() if args.places else area(box))
             elif args.command == 'fetch-osm':
                 fetch_osm()
+            elif args.command == 'fetch-shoals':
+                fetch_shoals()
             elif args.command == 'places':
                 make(args.output, places())
             elif args.command == 'world':

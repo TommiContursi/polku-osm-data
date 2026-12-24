@@ -545,8 +545,10 @@ planes at zoom 13 (512 cells a tile, about 5 m) and a coarse level at zoom 10 ov
 Estonia. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#water-tiles).
 
 - **Sources:** OpenFreeMap's planet archive at zoom 14 (its `water`, `waterway` and `transportation` layers, read by
-  Range), and the live OSM release's hazards, barriers and wetlands from `data.polkumap.com/polku-osm`.
-- **build** fetches both, builds the tiles in zoom-10 blocks on every core, checks them against the grids today's
+  Range), and the live OSM release's hazards, barriers and wetlands from `data.polkumap.com/polku-osm`; and Norway's shoals from
+  Kartverket's WFS (Sjøkart - Dybdedata, CC BY 4.0). If any fails or comes short, nothing is built, and the live release
+  stays.
+- **build** fetches them, builds the tiles in zoom-10 blocks on every core, checks them against the grids today's
   router drew (`water.py check`, in the run's summary) and measures the cells; it uploads nothing. **copy**, and the
   weekly run, then upload the candidate in cells to `polku-water/`, at most 3 GiB: on R2 once `R2_PRODUCTS` names
   `water`, else on the SFTP host.
@@ -562,7 +564,8 @@ Estonia. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md
 - When the map changes enough that a place falls under 99 %, and the tiles are right, record that place's grid again
   with Polku's `tools/water_probe.py --record` and keep only its water plane, as the fixtures do.
 
-The data is © OpenStreetMap contributors (ODbL), with OpenFreeMap's tiles in OpenMapTiles' schema, in `LICENSE.txt`.
+The data is © OpenStreetMap contributors (ODbL), with OpenFreeMap's tiles in OpenMapTiles' schema, and the `shallow`
+plane is made from © Kartverket's data (CC BY 4.0), in `LICENSE.txt`.
 
 ## Lake depths
 
