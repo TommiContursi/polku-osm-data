@@ -612,7 +612,7 @@ jobs:
     needs: geometry
     if: ${{ !cancelled() && needs.geometry.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60  # (the trail tiles: Finland's took 2.5 min on a laptop)
+    timeout-minutes: 120  # (the trail tiles: Finland's took 2.5 min on a laptop; its uphill tiles 12 min on 4 cores, a third of the four countries' trails)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -620,8 +620,8 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.3'
-      - run: python -m pip install --require-hashes -r tools/osm_data/requirements.txt
-      - name: tippecanoe 2.79.0, pinned, for the trail tiles (Polku #1828)
+      - run: python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/water-requirements.txt  # (numpy and rasterio: uphill.py)
+      - name: tippecanoe 2.79.0, pinned, for the vector tiles (Polku #1828, #2134)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libsqlite3-dev zlib1g-dev
@@ -643,7 +643,7 @@ jobs:
           path: osm-build/geometry
       - name: Validate source epoch and all overlapping original object identities
         run: |
-          python -m tools.osm_data.bundle osm-build/release osm-build/countries/osm-finland-release osm-build/countries/osm-sweden-release osm-build/countries/osm-norway-release osm-build/countries/osm-estonia-release --geometry osm-build/geometry
+          python -m tools.osm_data.bundle osm-build/release osm-build/countries/osm-finland-release osm-build/countries/osm-sweden-release osm-build/countries/osm-norway-release osm-build/countries/osm-estonia-release --geometry osm-build/geometry --terrain https://data.polkumap.com/polku-terrain/current.json
           df -h .
       - name: Check every country's sample roads in the combined release
         run: |

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from tools.osm_data import builder
 from tools.osm_data.test_builder import OSM
-from tools.osm_data.test_trailtiles import trails_archive
+from tools.osm_data.test_trailtiles import trails_archive, way
 
 COUNTRIES = ['finland','sweden','norway','estonia']
 COVERAGE = {'type':'Polygon','coordinates':[[[-1,-1],[1,-1],[1,1],[-1,1],[-1,-1]]]}
@@ -41,6 +41,7 @@ class CountryTests(unittest.TestCase):
             zooms={'ways':14,'lit':13,'trails':13,'winter':12,'hazards':11,'barriers':11,'places':12,'inspection':14,'wetlands':12,'points':12,'districts':12}
             if nls==country:zooms['nls']=12
             files['trails.pmtiles']=trails_archive()  # (the bundle makes the trail tiles from it)
+            files['lit.pmtiles']=trails_archive([way(7,{'highway':'footway','lit':'yes'},[[0.09,0.10],[0.11,0.10]])])  # (and the lit tiles)
             for name in zooms:
                 files.setdefault(name+'.pmtiles',('fixture '+name).encode())
             records=[]
@@ -74,6 +75,9 @@ class CountryTests(unittest.TestCase):
             tiles=m['datasets']['trailtiles-14']
             self.assertEqual((tiles['kind'],tiles['zoom'],tiles['format'],tiles['source'],tiles['coverage']['coordinates']),
                              ('trailtiles',14,'pmtiles-mvt',m['source'],[COVERAGE['coordinates']]*4),'one tileset over the four countries')
+            lit=m['datasets']['littiles-13']
+            self.assertEqual((lit['kind'],lit['layer'],lit['coverage'],lit['source']),('littiles','lit',tiles['coverage'],m['source']))
+            self.assertFalse(any(d.get('kind')=='uptiles' for d in m['datasets'].values()),'no uphill grades without the terrain copy')
             self.assertEqual(tiles['cycleways'],all(m['datasets'][f'{c}trails'].get('cycleways') is True for c in ['','sweden-','norway-','estonia-']))
             self.assertEqual(json.loads((out/'measurements.json').read_bytes())['trailtiles']['ways'],5,'a way in two countries is drawn once')
             self.assertEqual(module.bundle(paths,root/'second-bundle')['release'],m['release'],'assembly timing does not change immutable data identity')

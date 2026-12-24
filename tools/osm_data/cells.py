@@ -24,7 +24,7 @@ KEPT = ('name', 'format', 'schema', 'attribution', 'license')  # the metadata th
 # cells a page of the index names at most: in the largest indexes, a view's pages and the list of pages in the pointer
 # came to the fewest bytes together at 128 (Polku #1388)
 PAGE = 128
-# and in the trail tiles' indexes: the map reads a page before its first trail, so on a slow connection a short page
+# and in the vector tiles' indexes (the trails', lit ways' and uphill grades'): the map reads a page before its first trail, so on a slow connection a short page
 # counts for more than a short list of pages (Polku #1894)
 TRAIL_PAGE = 16
 

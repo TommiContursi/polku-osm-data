@@ -12,13 +12,13 @@ import time
 from tools.osm_data.builder import COUNTRIES, PRODUCT_ZOOMS, LICENSE_TEXT, nls_license, file_record, json_bytes, identity_rows, source_kind
 from tools.osm_data.publish import local_release, validate
 from tools.osm_data.geometry_source import load_inputs, input_receipt
-from tools.osm_data import trailtiles
+from tools.osm_data import littiles, trailtiles
 from pmtiles.reader import Reader, MmapSource
 from pmtiles.tile import Compression, TileType
 
 
 
-def bundle(releases, output, *, geometry=None):
+def bundle(releases, output, *, geometry=None, terrain=None):
     started=time.monotonic()
     output=Path(output)
     if output.exists():raise FileExistsError(output)
@@ -92,11 +92,11 @@ def bundle(releases, output, *, geometry=None):
             os.link(geo_root/d['url'],stage/'geometry.pmtiles')
             os.link(geo_root/'measurements.json',stage/'geometry-measurements.json')
             datasets['geometry'] = {**d,'url':'geometry.pmtiles'}
-        trails_measured = trail_tiles(inputs, stage, datasets)
+        tiled = vector_tiles(inputs, stage, datasets, terrain)
         reference = ('\nLocal schema 2 geometry contains original fragments and containment seeds. Reference source: '+shared[1]['source']['url']+'\n') if shared else ''
         (stage/'LICENSE.txt').write_text(LICENSE_TEXT+nls_license(datasets)+'\nSources:\n'+'\n'.join(s['url'] for s in sources)+'\n'+reference)
         (stage/'measurements.json').write_bytes(json_bytes({'bundle_seconds':time.monotonic()-started,
-            'overlap':overlap,'trailtiles':trails_measured,'archive_bytes':sum(d['bytes'] for d in datasets.values()),
+            'overlap':overlap,**tiled,'archive_bytes':sum(d['bytes'] for d in datasets.values()),
             'countries':{c:json.loads((p/'measurements.json').read_bytes()) if (p/'measurements.json').exists() else {} for c,(p,_) in inputs.items()}})+b'\n')
         finland=inputs['finland'][1]
         digest=hashlib.sha256(json_bytes({'datasets':datasets,'sources':sources})).hexdigest()
@@ -112,20 +112,28 @@ def bundle(releases, output, *, geometry=None):
     return m
 
 
-def trail_tiles(inputs, stage, datasets):
-    """The four countries' trail ways as vector tiles, `trailtiles-<z>` beside their products (trailtiles.py): over the
-    union of the countries' coverage, from the same epoch. The build's measurements."""
+def vector_tiles(inputs, stage, datasets, terrain):
+    """The four countries' trail ways, lit ways and, with the terrain copy, uphill grades as vector tiles,
+    `trailtiles-<z>`, `littiles-<z>` and `uptiles-<z>` beside their products: over the union of the countries' coverage,
+    from the same epoch. The builds' measurements, by kind."""
     ms=[inputs[c][1] for c in COUNTRIES]
-    archives=[(inputs[c][0]/m['datasets']['trails']['url'],m['datasets']['trails'].get('cycleways') is True) for c,m in zip(COUNTRIES,ms)]
-    counts,measured=trailtiles.build(archives,stage,attribution=ms[0]['attribution'])
+    credit=ms[0]['attribution']
+    archives=lambda product:[inputs[c][0]/m['datasets'][product]['url'] for c,m in zip(COUNTRIES,ms)]
+    cycleways=[m['datasets']['trails'].get('cycleways') is True for m in ms]
+    kinds={'trailtiles':(trailtiles.LAYER,{'cycleways':all(cycleways)},trailtiles.build(list(zip(archives('trails'),cycleways)),stage,attribution=credit)),
+           'littiles':(littiles.LAYER,{},littiles.build(archives('lit'),stage,attribution=credit))}
+    if terrain:
+        from tools.osm_data import uphill  # (numpy and rasterio are needed only here)
+        kinds['uptiles']=(uphill.LAYER,{},uphill.build(archives('trails'),stage,attribution=credit,terrain=terrain))
     polygons=lambda c:[c['coordinates']] if c['type']=='Polygon' else c['coordinates']
     coverage={'type':'MultiPolygon','coordinates':[p for m in ms for p in polygons(m['coverage'])]}
     bounds=[min(m['bounds'][0] for m in ms),min(m['bounds'][1] for m in ms),max(m['bounds'][2] for m in ms),max(m['bounds'][3] for m in ms)]
-    for z,(name,tiles) in counts.items():
-        record=file_record(stage/name)
-        datasets[name.removesuffix('.pmtiles')]={'url':name,'bytes':record['bytes'],'sha256':record['sha256'],'format':'pmtiles-mvt',
-            'schema':1,'zoom':z,'tiles':tiles,'kind':'trailtiles','layer':trailtiles.LAYER,'coverage':coverage,'cycleways':all(f for _,f in archives),'bounds':bounds,'source':ms[0]['source']}
-    return measured
+    for kind,(layer,more,(counts,_)) in kinds.items():
+        for z,(name,tiles) in counts.items():
+            record=file_record(stage/name)
+            datasets[name.removesuffix('.pmtiles')]={'url':name,'bytes':record['bytes'],'sha256':record['sha256'],'format':'pmtiles-mvt',
+                'schema':1,'zoom':z,'tiles':tiles,'kind':kind,'layer':layer,'coverage':coverage,**more,'bounds':bounds,'source':ms[0]['source']}
+    return {kind:measured for kind,(_,_,(_,measured)) in kinds.items()}
 
 
 def main():
@@ -133,8 +141,9 @@ def main():
     parser.add_argument('output',type=Path)
     parser.add_argument('releases',nargs=4,type=Path)
     parser.add_argument('--geometry',type=Path,help='same-epoch verified shared geometry release')
+    parser.add_argument('--terrain',help="the terrain copy's current.json, for the uphill grades (uphill.py): none without it")
     args=parser.parse_args()
-    m=bundle(args.releases,args.output,geometry=args.geometry)
+    m=bundle(args.releases,args.output,geometry=args.geometry,terrain=args.terrain)
     print(json.dumps({'release':m['release'],'overlap':m['overlap'],'datasets':{k:{'bytes':d['bytes'],'country':d.get('country')} for k,d in m['datasets'].items()}},indent=2))
 
 
