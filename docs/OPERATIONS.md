@@ -563,3 +563,10 @@ Estonia. The format is in [tools/osm_data/README.md](../tools/osm_data/README.md
   with Polku's `tools/water_probe.py --record` and keep only its water plane, as the fixtures do.
 
 The data is © OpenStreetMap contributors (ODbL), with OpenFreeMap's tiles in OpenMapTiles' schema, in `LICENSE.txt`.
+
+## Lake depths
+
+`lake-depths.yml`, by hand, builds Ontario's lake depth contours for Polku's map (Polku #2005) as one file of vector
+tiles, about 23 MB, and with **upload** puts it on R2 as `polku-lake-depths/ontario-<date>.pmtiles`. There's no pointer:
+Polku's `js/config.js` names the file and its size, so taking a new one into use, or going back, is a change there.
+Contains information licensed under the Open Government Licence – Ontario.

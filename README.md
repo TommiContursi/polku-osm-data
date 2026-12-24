@@ -39,6 +39,7 @@ Badges show the latest run on `main`. A run by hand or on a schedule only change
 | Forest kind | [![Forest kind build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/forest-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/forest-data.yml) | by hand | — |  |
 | Water tiles | [![Water tiles build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-data.yml) | Fri | — |  |
 | Water tiles, the world | [![World water tiles build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-world.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-world.yml) | 5th of Mar, Jun, Sep, Dec | — |  |
+| Lake depths | [![Lake depths build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/lake-depths.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/lake-depths.yml) | By hand | — |  |
 | Alerts | [![Alerts build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/osm-data-alerts.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/osm-data-alerts.yml) | after a failed OSM, routing or turn files run | — |  |
 
 Schedules are in each workflow. Polku's badges show only while Polku is public.

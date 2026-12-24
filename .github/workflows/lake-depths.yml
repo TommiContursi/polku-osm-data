@@ -1,0 +1,91 @@
+name: Polku lake depths
+run-name: Lake depths / ${{ inputs.upload && 'upload' || 'build' }}
+
+# Builds Ontario's lake depth contours as one PMTiles file for Polku's map (Polku #2005), by hand when Ontario's data has
+# changed. The file never changes: a new one has a new name, and Polku's js/config.js names the one the app reads.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload the file to R2 too
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lake-depths
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned data dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/water-requirements.txt
+      - name: GDAL, and tippecanoe 2.79.0, pinned
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gdal-bin libsqlite3-dev zlib1g-dev
+          git clone --quiet https://github.com/felt/tippecanoe.git "$RUNNER_TEMP/tippecanoe"
+          git -C "$RUNNER_TEMP/tippecanoe" checkout --quiet 68ab8dcc229f95b8b25877697d5e8d66783af503
+          make -C "$RUNNER_TEMP/tippecanoe" -j"$(nproc)" tippecanoe
+          sudo install "$RUNNER_TEMP/tippecanoe/tippecanoe" /usr/local/bin/
+      - name: Build
+        run: |
+          set -o pipefail
+          mkdir source depths
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 60 --max-time 1200 -o ontario.zip https://ws.gisetl.lrc.gov.on.ca/fmedatadownload/Packages/BATHYML.zip
+          unzip -q -j ontario.zip -d source
+          # to 0.1 m of depth and about 2 m on the map: the surveys are good to 5–50 m
+          ogr2ogr -f GeoJSONSeq lines.geojsonl source/BATHYMETRY_LINE.shp -dialect SQLite \
+            -sql 'SELECT geometry, ROUND(-DEPTH, 1) AS depth_abs_m FROM BATHYMETRY_LINE WHERE DEPTH < 0' \
+            -t_srs EPSG:4326 -simplify 0.00002 -lco COORDINATE_PRECISION=6
+          python tools/osm_data/lake_depths.py < lines.geojsonl > shown.geojsonl
+          file="depths/ontario-$(date -u +%Y%m%d).pmtiles"
+          # (a filter, not each line's own minzoom, with which tippecanoe drops nine lines in ten)
+          tippecanoe -q -P -o "$file" -l contours -Z10 -z12 -T from:int -j '{"*":["any",[">=","$zoom",12],["==","from",10]]}' \
+            --no-tile-size-limit --no-feature-limit --simplification=4 shown.geojsonl
+          size=$(stat -c %s "$file")
+          [ "$size" -gt 20000000 ] || { echo "Only $size bytes: Ontario's data or the tiles aren't whole" >&2; exit 1; }
+          echo "$(basename "$file"), $size bytes, from $(wc -l < shown.geojsonl) contours" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: lake-depths
+          path: depths/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  upload:
+    if: inputs.upload
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: osm-data-production
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: lake-depths
+      - name: Upload under a new name, never over a file that's there
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          file=$(ls ontario-*.pmtiles)
+          aws s3api put-object --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --bucket "$R2_BUCKET" \
+            --key "polku-lake-depths/$file" --body "$file" --if-none-match '*' \
+            --content-type application/octet-stream --cache-control 'public, max-age=31536000, immutable' > /dev/null
+          echo "Uploaded polku-lake-depths/$file" >> "$GITHUB_STEP_SUMMARY"
