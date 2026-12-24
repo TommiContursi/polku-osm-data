@@ -417,9 +417,9 @@ class R2Tests(unittest.TestCase):
                             if refused(key, headers) else real(key, query, headers, body))
 
     def test_a_move_r2_keeps_refusing_is_a_drop_too(self):
-        refusals = iter([True] * 25)
-        with self.refuse('put', lambda key, headers: '/files/' in key and key.endswith('.pmtiles') and next(refusals, False)), \
-                patch('time.sleep'), redirect_stdout(io.StringIO()) as said:
+        said = io.StringIO()  # (refused on every channel, and then on the connection itself, until it counts as dropped)
+        with self.refuse('put', lambda key, headers: '/files/' in key and key.endswith('.pmtiles')
+                         and 'The connection dropped' not in said.getvalue()), patch('time.sleep'), redirect_stdout(said):
             publish.upload(self.build('first-release', self.tiles))
         self.assertIn('The connection dropped (R2 answered 503', said.getvalue())
         self.assertIn('polku-osm/candidates/current.json', self.bucket.objects)
