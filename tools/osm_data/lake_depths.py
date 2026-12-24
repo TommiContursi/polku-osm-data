@@ -37,13 +37,16 @@ def near(depth, step):
 
 
 def zooms(depths, lake):
-    """The zoom each line shows from. A line in no lake of the index isn't thinned."""
+    """The zoom each line shows from. A line in no lake of the index isn't thinned. A lake with no line at 10 m or 30 ft
+    has the middle one of its depths from zoom 10, or it would look unsurveyed there."""
     own = {}
     for depth, i in zip(depths, lake):
         own.setdefault(i, set()).add(depth)
     keep = {i: shown(found) for i, found in own.items() if i is not None}
-    return [10 if near(d, 10) or near(d, 9.144) else 12 if i is None or d in keep[i] else 16
-            for d, i in zip(depths, lake)]
+    far = {i: {d for d in found if near(d, 10) or near(d, 9.144)} for i, found in own.items()}
+    for i, some in keep.items():
+        far[i] = far[i] or {sorted(some)[len(some) // 2]}
+    return [10 if d in far[i] else 12 if i is None or d in keep[i] else 16 for d, i in zip(depths, lake)]
 
 
 def main(index, source, output):
