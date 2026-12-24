@@ -4,12 +4,15 @@ OSM's mtb:scale:uphill wins where it's tagged. The same grading as Polku's js/up
 js/analysis.js; the terrain at zoom 12, the copy's last, where the phone reads 13 and 14."""
 
 from collections import OrderedDict
+from functools import partial
 import gzip
+import http.client
 import json
 import math
 from multiprocessing import get_context
 import os
 import re
+import time
 import urllib.request
 
 import numpy as np
@@ -42,8 +45,14 @@ class Terrain:
 
     @staticmethod
     def get(url):
-        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
-            return response.read()
+        for wait in (5, 20, 60, 180, None):  # (a break in the line doesn't cost the week's release)
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
+                    return response.read()
+            except (OSError, http.client.HTTPException) as error:  # (URLError and timeouts are OSErrors)
+                if wait is None or getattr(error, 'code', 500) < 500:
+                    raise
+                time.sleep(wait)
 
     def kept(self, cache, key, most, make):
         if key not in cache:
@@ -200,17 +209,14 @@ def batches(archives, size=400):
 _terrain = None
 
 
-def _start(pointer):
+def _batch(pointer, ways):
     global _terrain
-    _terrain = Terrain(pointer)
-
-
-def _batch(ways):
+    _terrain = _terrain or Terrain(pointer)  # (not in the pool's initializer: one that fails is started again for ever)
     return list(features(ways, _terrain))
 
 
 def build(archives, output, *, attribution, terrain=TERRAIN, workers=2 * os.cpu_count()):
     """`uptiles-<z>.pmtiles` in the folder output (trailtiles.tile())."""
-    with get_context('spawn').Pool(workers, _start, (terrain,)) as pool:
-        rows = (f for part in pool.imap(_batch, batches(archives), chunksize=1) for f in part)
+    with get_context('spawn').Pool(workers) as pool:
+        rows = (f for part in pool.imap(partial(_batch, terrain), batches(archives), chunksize=1) for f in part)
         return trailtiles.tile(rows, output, 'uptiles', LAYER, ZOOMS, OPTIONS, attribution=attribution)

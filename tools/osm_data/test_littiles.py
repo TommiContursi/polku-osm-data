@@ -135,6 +135,14 @@ class UphillTests(unittest.TestCase):
                 self.assertLess(line[0][0], line[-1][0], 'drawn downhill, stored uphill')
                 self.assertLess(line[-1][0], 0.12, 'and none where the copy has no terrain')
 
+    def test_a_terrain_copy_that_isnt_there_fails_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / 'current.json').write_text('{"datasets": {}}')
+            (tmp / 'a.pmtiles').write_bytes(trails_archive([way(1, {'highway': 'path'}, [[0.10, 0.17], [0.11, 0.17]])]))
+            with self.assertRaises(KeyError):
+                uphill.build([tmp / 'a.pmtiles'], tmp, attribution='©', terrain=(tmp / 'current.json').as_uri(), workers=1)
+
     def test_no_terrain_no_grade(self):
         self.assertEqual(self.pieces({'highway': 'path'}, float('nan')), [])
 
