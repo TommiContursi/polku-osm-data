@@ -273,6 +273,23 @@ class R2Tests(unittest.TestCase):
             live = json.loads(self.bucket.objects['polku-water-world/current.json'][0])
         self.assertEqual(live['release'], '20261201T000000Z')
 
+    def test_r2_takes_32_files_at_once(self):
+        together = threading.Barrier(32, timeout=10)  # (broken unless all 32 are on their way together)
+        with publish.connection(publish.settings()) as files:
+            self.assertEqual(len(set(publish.at_once(files, range(32), lambda channel, _: together.wait()))), 32)
+
+    def test_a_rollback_reads_the_shared_files_sizes_from_one_listing(self):
+        first = self.build('first-release', self.tiles)
+        self.promote(first)
+        self.promote(self.build('second-release', self.tiles | {(14, 9100, 4600): b'changed'}, '2026-11-27T00:00:00Z'))
+        saved = first / 'back.json'
+        saved.write_text(json.dumps(publish.current(publish.hosted(first)[1])))
+        asked, head = [], self.bucket.head
+        with patch.object(self.bucket, 'head', lambda key, *args: asked.append(key) or head(key, *args)):
+            publish.rollback(saved, 'second-release')
+        self.assertEqual([key for key in asked if '/files/' in key], [])
+        self.assertEqual(json.loads(self.bucket.objects['polku-osm/current.json'][0])['release'], 'first-release')
+
     def test_gzipped_json_is_unpacked_within_the_size_limit_and_a_gzipped_range_is_refused(self):
         headers = self.store('polku-osm/releases/x/manifest.json', b'{"a": 1}')
         url = PUBLIC + '/releases/x/manifest.json'
@@ -381,7 +398,8 @@ class R2Tests(unittest.TestCase):
                 if len(sent) == 6:  # boto3's 5 tries on each of the 4 channels, and then on the connection itself
                     self.bucket.answers = [503] * 25
             return real(key, *args)
-        with patch.object(self.bucket, 'put', put), patch('time.sleep'), redirect_stdout(io.StringIO()) as said:
+        with patch.object(self.bucket, 'put', put), patch('time.sleep'), patch.object(r2.R2Files, 'CHANNELS', 4), \
+                redirect_stdout(io.StringIO()) as said:
             publish.upload(directory)
         self.assertIn('The connection dropped (R2 answered 503', said.getvalue())
         self.assertEqual(self.bucket.answers, [])
