@@ -570,14 +570,15 @@ Forest Type's `collection`, `year`, `squares`, `radius` and `line`.
 is its coarse level, each cell standing for 8 × 8 fine ones. A tile is:
 
 - `PWAT`, a version byte (1), the side (u16), the coverage (u16: two bits a source, at the pair the manifest's `sources`
-  names: `openfreemap` pair 0, bits 0–1, and `osm` pair 1, bits 2–3; 0 not looked at, 1 part of the tile, 2 all of
+  names: `openfreemap` pair 0, bits 0–1, `osm` pair 1 and `kartverket` pair 2; 0 not looked at, 1 part of the tile, 2 all of
   it) and the number of planes (u8), little-endian;
 - for each plane its ID (u8), bits a cell (u8) and length (u32);
 - the planes, each its rows XORed with the row above, packed with the first cell in the highest bits, and zlib'd.
 
 A plane that is empty is left out. The planes: 1 `water` (2 bits: 0 land, 1 water, 2 stream), 2 `clear` (keep
 clear), 3 `fair` (4 bits, fairway class; none yet), 4 `restrict` (none yet), 5 `reeds`, 6 `rapids`, 7 `barrier`, 8
-`locks`, 9 `portage`, 10 `shallow` and 11 `surveyed` (none yet), 1 bit unless said. The water is OpenFreeMap's
+`locks`, 9 `portage`, 10 `shallow` (20 m round Kartverket's shoals under half a metre at chart datum, in Norway) and 11
+`surveyed` (none yet), 1 bit unless said. The water is OpenFreeMap's
 zoom-14 `water`, `waterway` and `transportation` layers drawn as Polku's hidden map draws them (`js/water.js`), by
 pixel centres, except that a stream doesn't overwrite a lake and a pier mapped as an area is land throughout; the
 rest are the OSM release's hazards, barriers and wetlands drawn as `js/water-search.js` draws them, a barrier

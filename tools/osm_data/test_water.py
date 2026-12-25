@@ -2,6 +2,7 @@
 format and its coarse level, on small synthetic tiles."""
 
 import gzip
+import io
 import json
 import struct
 from pathlib import Path
@@ -325,6 +326,8 @@ class Build(unittest.TestCase):
             cover = W.shapely.box(x10 * 4096 + 10, y10 * 4096 + 10, x10 * 4096 + 20, y10 * 4096 + 20)
             (sources / 'osm').mkdir()  # an OSM release with all of Finland's products, and nothing in this block
             (sources / 'osm' / 'release.json').write_text(json.dumps({'release': 'test', 'countries': ['finland']}))
+            shoal = (x10 * 8 * 512 + 300.5, y10 * 8 * 512 + 400.5)
+            (sources / 'shoals.json').write_text(json.dumps([[shoal[0] / W.CELLS * 360 - 180, W.latitude(shoal[1])]]))
             with patch.object(W, 'SOURCES', sources):
                 manifest = W.make(Path(work) / 'release', cover)
             self.assertEqual(manifest['datasets']['water-13']['tiles'], 64)
@@ -334,8 +337,13 @@ class Build(unittest.TestCase):
             coverage, planes = W.decode(reader.get(13, x10 * 8, y10 * 8))
             self.assertEqual(W.covered(coverage, 'osm'), W.WHOLE)  # looked at, and nothing found
             self.assertEqual(W.covered(coverage, 'openfreemap'), W.WHOLE)
+            self.assertEqual(W.covered(coverage, 'kartverket'), W.WHOLE)
             self.assertIn('water', planes)
             water = planes['water']
+            ys, xs = np.nonzero(planes['shallow'])  # the shoal's disc, at its place
+            self.assertAlmostEqual(xs.mean(), 300, delta=0.5)
+            self.assertAlmostEqual(ys.mean(), 400, delta=0.5)
+            self.assertIn(W.KARTVERKET, manifest['attribution'])
             ys, xs = np.nonzero(water == W.WATER)
             ends = [((x10 * 8 * 512 + xs[k] + 0.5) / W.CELLS * 360 - 180, W.latitude(y10 * 8 * 512 + ys[k] + 0.5))
                     for k in (0, -1)]
@@ -383,6 +391,26 @@ class FetchOSM(unittest.TestCase):
             self.assertEqual(len(list((Path(work) / 'osm').glob('*/*/*.pmtiles'))), 6)
             record = json.loads((Path(work) / 'osm' / 'release.json').read_text())
             self.assertEqual((record['release'], record['countries']), ('new', ['estonia', 'finland']))
+
+
+class FetchShoals(unittest.TestCase):
+    def fetch(self, there, points):
+        answers = {'hits': f'<c numberMatched="{there}"/>', 'results': '<c xmlns:gml="http://www.opengis.net/gml/3.2">' + ''.join(
+            f'<gml:pos>{lat} {lon}</gml:pos>' for lon, lat in points) + '</c>'}
+        get = lambda url, timeout: io.BytesIO(next(body for kind, body in answers.items() if f'resultType={kind}' in url).encode())
+        with patch.object(W.urllib.request, 'urlopen', get), patch.object(W, 'FEWEST_SHOALS', 2):
+            W.fetch_shoals()
+
+    def test_the_shoals_are_kept_longitude_first_and_a_short_answer_fails(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(W, 'SOURCES', Path(work)):
+            self.fetch(2, [(13.1, 68.2), (13.2, 68.3)])
+            kept = (Path(work) / 'shoals.json').read_text()
+            self.assertEqual(json.loads(kept), [[13.1, 68.2], [13.2, 68.3]])
+            for there, points, why in ((2, [(13.1, 68.2)], 'came'), (1, [(13.1, 68.2)], 'came'), (0, [], 'came'),
+                                       (2, [(68.2, 13.1), (68.3, 13.2)], 'outside Norway')):
+                with self.assertRaisesRegex(ValueError, why):
+                    self.fetch(there, points)
+            self.assertEqual((Path(work) / 'shoals.json').read_text(), kept)
 
 
 if __name__ == '__main__':
