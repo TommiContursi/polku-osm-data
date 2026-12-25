@@ -1,6 +1,6 @@
 """Marked routes (Polku #2540): OSM's route relations, each whole in every tile it passes: its line as strands, its sign,
 who looks after it, its grades, its climb and what's missing of it. One over LONG has in a tile the strands that pass it
-(`part`). collect() reads one country's source; build() joins the countries' parts, as a route crosses borders, into one
+(`part`, and `at`: every tile it passes). collect() reads one country's source; build() joins the countries' parts, as a route crosses borders, into one
 archive."""
 
 from collections import Counter, defaultdict
@@ -13,13 +13,14 @@ from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 
 ZOOM = 10
-KINDS = ('hiking', 'foot', 'running', 'fitness_trail', 'mtb', 'bicycle', 'canoe', 'ski')
-SAME = {'paddling': 'canoe', 'walking': 'foot', 'nordic_walking': 'foot', 'piste': 'ski'}
+KINDS = ('hiking', 'foot', 'running', 'fitness_trail', 'mtb', 'bicycle', 'canoe')
+SAME = {'paddling': 'canoe', 'walking': 'foot', 'nordic_walking': 'foot'}
 TAGS = ('name', 'name:fi', 'name:sv', 'name:en', 'name:se', 'ref', 'network', 'osmc:symbol', 'colour', 'operator', 'from', 'to',
-        'website', 'state', 'roundtrip')
-WAY_TAGS = ('highway', 'sac_scale', 'mtb:scale', 'access', 'foot', 'bicycle', 'bridge', 'seasonal', 'disused', 'abandoned', 'condition')
+        'website', 'state')
+WAY_TAGS = ('highway', 'sac_scale', 'mtb:scale', 'access', 'foot', 'bicycle', 'canoe', 'disused', 'abandoned')
 LONG = 100_000  # metres: a longer route isn't whole in every tile
 TOLERANCE = 2  # metres a drawn line may leave the mapped one
+BESIDE = 60  # metres apart at most: the two ways of a stretch that's one-way each way
 SIDE = {'alternative', 'alternate', 'variant', 'excursion', 'approach', 'connection', 'link', 'detour', 'shortcut', 'access', 'spur'}
 GONE = {'proposed', 'disused', 'abandoned', 'construction', 'removed', 'closed'}
 SAC = ['hiking', 'mountain_hiking', 'demanding_mountain_hiking', 'alpine_hiking', 'demanding_alpine_hiking', 'difficult_alpine_hiking']
@@ -132,15 +133,40 @@ def simplified(points, tolerance):
 
 
 def members(relations, ref, seen=()):
-    """The relation's ways in order, those of the relations inside it too: (way, role), and whether it has any inside."""
-    out, inside = [], False
+    """The relation's ways in order, those of the relations inside it too: (way, role), whether it has any inside, and how
+    many of those aren't here."""
+    out, inside, lost = [], False, 0
     for kind, child, role in relations[ref][2]:
         if kind == 'w':
             out.append((child, role))
-        elif child in relations and child not in seen:
+        elif child not in relations:
+            lost += 1
+        elif child != ref and child not in seen:
             inside = True
-            out += [(w, r or role) for w, r in members(relations, child, (*seen, ref))[0]]
-    return out, inside
+            more, _, gone = members(relations, child, (*seen, ref))
+            out += [(w, r or role) for w, r in more]
+            lost += gone
+    return out, inside, lost
+
+
+def one_each(lines, roles):
+    """Where the route goes one way out and another back beside it, the shorter of the two: the route is walked once.
+    (A forward or backward role alone says nothing of it: it's by the way's own direction, and a one-way loop has both.)"""
+    from shapely import LineString  # (the bundle's requirements, not each country's)
+    def flat(line):
+        k = math.cos(math.radians(line[0][1] / 1e7)) * math.radians(1e-7) * RADIUS
+        return LineString([(x * k, y * math.radians(1e-7) * RADIUS) for x, y in line])
+    kept, at = [], defaultdict(list)
+    for strand in sorted(lines, key=lambda s: length(s[1])):
+        rid, line = strand
+        ends = frozenset((line[0], line[-1]))
+        directed = roles.get(int(rid.split('_')[0])) in ('forward', 'backward')
+        if directed and len(ends) == 2 and any(flat(line).hausdorff_distance(flat(o)) < BESIDE for o in at[ends]):
+            continue
+        if directed:
+            at[ends].append(line)
+        kept.append(strand)
+    return kept
 
 
 def shut(tags, kind):
@@ -155,19 +181,18 @@ def element(ref, relations, ways, above):
     kind, tags, _ = relations[ref]
     if tags.get('state') in GONE:
         return None
-    listed, inside = members(relations, ref)
-    one_way = {r for _, r in listed if r in ('forward', 'backward')}
-    main = [(w, r) for w, r in listed if r.split(':')[0] not in SIDE and not (r == 'backward' and 'forward' in one_way)] or listed
+    listed, inside, lost = members(relations, ref)
+    main = [(w, r) for w, r in listed if r.split(':')[0] not in SIDE] or listed
     order = {w: i for i, (w, _) in reversed(list(enumerate(main)))}
     here = {w: ways[w] for w in order if w in ways and len(ways[w][1]) > 1}
     if not here:
         return None
     lens = {w: length(pts) for w, (_, pts) in here.items()}
-    far = sum(lens.values())
-    if inside and far > LONG:  # a trail of stages: each of them is a route of its own
+    if inside and sum(lens.values()) > LONG:  # a trail of stages: each of them is a route of its own
         return None
     first = lambda strand: order[int(strand[0].split('_')[0])]
-    lines = sorted(strands({w: pts for w, (_, pts) in here.items()}), key=first)
+    lines = sorted(one_each(strands({w: pts for w, (_, pts) in here.items()}), dict(main)), key=first)
+    far = sum(length(line) for _, line in lines)
     sac, mtb = Counter(), Counter()
     for w, (t, _) in here.items():
         if t.get('sac_scale') in SAC:
@@ -178,7 +203,7 @@ def element(ref, relations, ways, above):
              'ref': tags.get('ref'), 'net': tags.get('network'), 'sign': tags.get('osmc:symbol'), 'colour': tags.get('colour'),
              'by': tags.get('operator'), 'from': tags.get('from'), 'to': tags.get('to'), 'web': tags.get('website'),
              'of': [n for n in dict.fromkeys(above.get(ref, ())) if n != tags.get('name')],
-             'miss': len({w for w in order if w not in here}), 'shut': round(sum(lens[w] for w, (t, _) in here.items() if shut(t, kind[0]))),
+             'miss': len({w for w in order if w not in here}) + lost, 'shut': round(sum(lens[w] for w, (t, _) in here.items() if shut(t, kind[0]))),
              'sac': {k: round(v) for k, v in sorted(sac.items())}, 'mtb': {k: round(v) for k, v in sorted(mtb.items())}}
     return {'type': 'route', 'id': ref, 'kinds': kind, 'm': round(far), **{k: v for k, v in facts.items() if v}}, lines
 
@@ -231,7 +256,10 @@ def tiles(relations, ways, terrain=None, where=None):
                 if kind == 'r':
                     above[child].append(tags['name'])
     out = defaultdict(list)
-    for ref in sorted(relations):
+    # (routes near each other in turn, so the terrain is read once for them)
+    starts = {ref: min((w for kind, w, _ in listed if kind == 'w' and w in ways and ways[w][1]), default=None) for ref, (_, _, listed) in relations.items()}
+    near = lambda ref: (tile_of(ways[starts[ref]][1][0]) if starts[ref] else (0, 0), ref)
+    for ref in sorted(relations, key=near):
         got = element(ref, relations, ways, above)
         if not got:
             continue
@@ -243,9 +271,10 @@ def tiles(relations, ways, terrain=None, where=None):
         ups = climbs([line for _, line in lines], terrain) if terrain and facts['kinds'][0] != 'canoe' else [None] * len(lines)
         packed = [[rid, polyline(simplified(line, TOLERANCE)), *(up or ())] for (rid, line), up in zip(lines, ups)]
         whole = facts['m'] <= LONG and encoded({**facts, 'lines': packed})
+        at = [v for t in sorted(passes) for v in t]
         for t in passes:
-            out[t].append(whole or encoded({**facts, 'part': 1, 'lines': [p for p, on in zip(packed, by_line) if t in on]}))
-    return out
+            out[t].append((ref, whole or encoded({**facts, 'part': 1, 'at': at, 'lines': [p for p, on in zip(packed, by_line) if t in on]})))
+    return {t: [e for _, e in sorted(found)] for t, found in out.items()}
 
 
 def write(tiles, output, source, bounds, attribution, license):

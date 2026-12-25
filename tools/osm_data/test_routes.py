@@ -38,6 +38,22 @@ class RouteTests(unittest.TestCase):
         self.assertEqual((facts['kinds'], facts['m'], 'shut' in facts), (['foot', 'mtb'], round(routes.length([A, B])), False))
         self.assertIsNone(self.build(({'route': 'hiking', 'state': 'proposed'}, [['w', 1, '']]), ways))
 
+    def test_one_way_ways_are_all_the_route(self):
+        # a one-way loop: its ways are drawn either way, so it has both roles, and it's whole
+        path, east, north, both = {'highway': 'path'}, [245020000, 603000000], [245020000, 603010000], [245000000, 603010000]
+        ways = {1: (path, [A, east]), 2: (path, [north, east]), 3: (path, [north, both]), 4: (path, [A, both])}
+        facts, lines = self.build(({'route': 'mtb'}, [['w', 1, 'forward'], ['w', 2, 'backward'], ['w', 3, 'forward'], ['w', 4, 'backward']]), ways)
+        self.assertEqual((len(lines), facts['m']), (1, round(sum(routes.length(pts) for _, pts in ways.values()))))
+        # a stretch with a way there and another back beside it is walked once
+        f, g = [245030000, 603000000], [245010000, 603000300]
+        ways = {1: (path, [A, B]), 2: (path, [B, C]), 3: (path, [C, [245015000, 603000900], g, B]), 4: (path, [C, f])}
+        facts, lines = self.build(({'route': 'bicycle'}, [['w', 1, ''], ['w', 2, 'forward'], ['w', 3, 'forward'], ['w', 4, '']]), ways)
+        self.assertEqual((sorted(rid for rid, _ in lines), facts['m']), (['1', '2', '4'], round(routes.length([A, f]))))
+
+    def test_a_stage_that_is_not_here_is_missing(self):
+        relations = {1: (['hiking'], {'route': 'hiking'}, [['w', 1, ''], ['r', 77, '']])}
+        self.assertEqual(routes.element(1, relations, {1: ({}, [A, B])}, {})[0]['miss'], 1)
+
     def test_a_route_over_a_border_is_whole(self):
         osm = '<osm version="0.6"><node id="1" lon="24.5" lat="60.3"/><node id="2" lon="24.501" lat="60.3"/><node id="3" lon="24.501" lat="60.301"/>%s' \
               '<relation id="5"><member type="way" ref="10" role=""/><member type="way" ref="11" role=""/><tag k="type" v="route"/><tag k="route" v="hiking"/></relation></osm>'
@@ -62,6 +78,7 @@ class RouteTests(unittest.TestCase):
         got = routes.tiles({1: long, 2: short}, ways)
         first, last = (json.loads(got[routes.tile_of(p)][0]) for p in (far[0], far[-1]))
         self.assertEqual([first['part'], first['m'], last['m']], [1, first['m'], first['m']])
+        self.assertEqual((first['at'], len(first['at'])), (last['at'], 2 * len({routes.tile_of(p) for p in far})))
         self.assertEqual([[rid for rid, *_ in r['lines']] for r in (first, last)], [['1'], ['4']])  # (the trail is cut where the spur leaves it)
         self.assertNotIn('part', json.loads(got[routes.tile_of(far[0])][1]))
 
