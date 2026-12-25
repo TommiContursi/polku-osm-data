@@ -146,7 +146,7 @@ def features(tags, form, coordinates):
         return
     if what and tags.get('waterway') in ('river', 'stream'):
         # (rapids on a river's own line: its name is the river's)
-        tags = {'name': tags.get('whitewater:section_name')}
+        tags, name = {'name': tags.get('whitewater:section_name')}, None
         if reach(coordinates) > STRETCH:
             return
     if what and what[0]['kind'] in MASTS.values():

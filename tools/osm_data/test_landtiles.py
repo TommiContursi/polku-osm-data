@@ -60,6 +60,7 @@ class ThingTest(unittest.TestCase):
         here, far = ((16.0, 65.0), (16.01, 65.0)), ((16.0, 65.0), (16.0, 65.1))
         self.assertEqual(made({'waterway': 'rapids', 'name': 'Renforsen'}, *here), [('LineString', 'Renforsen'), ('Point', 'Renforsen')])
         self.assertEqual(made({'waterway': 'river', 'rapids': 'yes', 'name': 'Vindelälven'}, *here), [('LineString', None)])
+        self.assertEqual(made({'waterway': 'river', 'rapids': 'yes', 'natural': 'valley', 'name': 'Dalen'}, *here), [('LineString', None)])
         self.assertEqual(made({'waterway': 'river', 'rapids': 'yes', 'name': 'Figgjo'}, *far), [])
 
     def test_a_chimney_with_an_outline_is_a_point(self):
