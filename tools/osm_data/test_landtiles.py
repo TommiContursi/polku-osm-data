@@ -63,6 +63,11 @@ class ThingTest(unittest.TestCase):
         self.assertEqual(made({'waterway': 'river', 'rapids': 'yes', 'natural': 'valley', 'name': 'Dalen'}, *here), [('LineString', None)])
         self.assertEqual(made({'waterway': 'river', 'rapids': 'yes', 'name': 'Figgjo'}, *far), [])
 
+    def test_a_river_that_is_an_area_is_what_else_it_is(self):
+        ring = [[[[16.0, 65.0], [16.01, 65.0], [16.01, 65.01], [16.0, 65.0]]]]
+        for tags, want in [({'waterway': 'river', 'natural': 'shoal', 'name': 'X'}, ['MultiPolygon', 'Point']), ({'waterway': 'stream', 'amenity': 'parking'}, ['MultiPolygon'])]:
+            self.assertEqual([f['geometry']['type'] for f in landtiles.features(tags, 'area', ring)], want)
+
     def test_a_chimney_with_an_outline_is_a_point(self):
         made, = landtiles.features({'man_made': 'chimney', 'height': '60'}, 'area', [[[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]]])
         self.assertEqual((made['geometry'], made['properties']), ({'type': 'Point', 'coordinates': [1.0, 1.0]}, {'kind': 'chimney', 'height': 60}))
@@ -123,6 +128,17 @@ class TilesTest(unittest.TestCase):
             path.write_bytes(gzip.compress(b''.join(json.dumps(r).encode() + b'\n' for r in (at(1, 12.3), at(2, 12.31, size=1500), at(3, 12.4)))))
             labels = [f['geometry']['coordinates'][0] for f in landtiles.land([path], landtiles.Border()) if 'label' in f['properties']]
         self.assertEqual(labels, [12.31, 12.4])  # (the larger, and one 5 km away)
+
+    def test_the_one_kept_shows_first_and_lies_outside_finland(self):
+        at = lambda ref, lon, zoom=14, **more: ['node', ref, [landtiles.feature('Point', [lon, 62.1], {'kind': 'hill', 'name': 'Berget', 'label': True, **more}, zoom)]]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sweden.gz'
+            kept = lambda rows, finland: (path.write_bytes(gzip.compress(b''.join(json.dumps(r).encode() + b'\n' for r in rows))),
+                                          [f['geometry']['coordinates'][0] for f in landtiles.land([path], finland) if 'label' in f['properties']])[1]
+            self.assertEqual(kept([at(1, 12.3), at(2, 12.31, 13)], landtiles.Border()), [12.31])
+            class East:
+                def __contains__(self, spot): return spot[0] > 12.305
+            self.assertEqual(kept([at(1, 12.3), at(2, 12.31, 13)], East()), [12.3])
 
     def test_two_countries_copies_make_one_map(self):
         at = lambda ref, lon, zoom=12, **more: ['node', ref, [landtiles.feature('Point', [lon, 62.1], {'kind': 'cape', 'name': f'Cape {ref}', **more}, zoom)]]

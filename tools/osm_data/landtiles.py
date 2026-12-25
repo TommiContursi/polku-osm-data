@@ -144,7 +144,7 @@ def features(tags, form, coordinates):
             label = {**names(tags), 'label': True if name or what[0]['kind'] == 'rapids' and tags.get('name') else None}
             yield feature('Point', coordinates, {**kind[0], **(label if kind[0]['kind'] != 'pylon' else {})}, kind[1])
         return
-    if what and tags.get('waterway') in ('river', 'stream'):
+    if form == 'line' and what and what[0]['kind'] == 'rapids' and tags.get('waterway') in ('river', 'stream'):
         # (rapids on a river's own line: its name is the river's)
         tags, name = {'name': tags.get('whitewater:section_name')}, None
         if reach(coordinates) > STRETCH:
@@ -259,13 +259,13 @@ def copies(paths):
                     yield (kind, ref), made
 
 
-def twice(paths):
-    """The objects whose name is on the map already within SAME of them, at a larger one."""
+def twice(paths, finland):
+    """The objects whose name is on the map already within SAME of them: at one that shows from further out, or a larger one."""
     spots, again = {}, set()
     for key, made in copies(paths):
         for f in made:
-            if f['properties'].get('label'):
-                spots.setdefault(f['properties']['name'], []).append((-f['properties'].get('size', 0), key, f['geometry']['coordinates']))
+            if f['properties'].get('label') and f['geometry']['coordinates'] not in finland:
+                spots.setdefault(f['properties']['name'], []).append(((f['tippecanoe']['minzoom'], -f['properties'].get('size', 0)), key, f['geometry']['coordinates']))
     for near in spots.values():
         kept = []
         for _, key, at in sorted(near):
@@ -278,7 +278,7 @@ def twice(paths):
 
 def land(paths, finland):
     """The objects' features outside Finland, a name once where a place has it twice."""
-    again = twice(paths)
+    again = twice(paths, finland)
     for key, made in copies(paths):
         for f in made:
             if key in again:
