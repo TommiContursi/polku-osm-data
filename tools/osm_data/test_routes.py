@@ -33,6 +33,8 @@ class RouteTests(unittest.TestCase):
         facts, lines = self.build(({'route': 'hiking', 'name': 'R'}, [['w', 1, ''], ['w', 2, ''], ['w', 3, ''], ['w', 8, '']]), ways)
         self.assertEqual((facts['miss'], len(lines)), (1, 1))
         self.assertAlmostEqual(facts['shut'], routes.length([B, C]), delta=1)
+        self.assertNotIn('boat', facts)
+        self.assertAlmostEqual(self.build(({'route': 'hiking'}, [['w', 1, ''], ['w', 2, '']]), {1: (path, [A, B]), 2: ({'route': 'ferry'}, [B, C])})[0]['boat'], routes.length([B, C]), delta=1)
         # a side trail isn't the route; a route that isn't there yet is none
         facts, _ = self.build(({'route': 'foot;mtb'}, [['w', 1, 'main'], ['w', 2, 'alternative']]), ways)
         self.assertEqual((facts['kinds'], facts['m'], 'shut' in facts), (['foot', 'mtb'], round(routes.length([A, B])), False))

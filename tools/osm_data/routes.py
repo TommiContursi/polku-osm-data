@@ -17,7 +17,7 @@ KINDS = ('hiking', 'foot', 'running', 'fitness_trail', 'mtb', 'bicycle', 'canoe'
 SAME = {'paddling': 'canoe', 'walking': 'foot', 'nordic_walking': 'foot'}
 TAGS = ('name', 'name:fi', 'name:sv', 'name:en', 'name:se', 'ref', 'network', 'osmc:symbol', 'colour', 'operator', 'from', 'to',
         'website', 'state')
-WAY_TAGS = ('highway', 'sac_scale', 'mtb:scale', 'access', 'foot', 'bicycle', 'canoe', 'disused', 'abandoned')
+WAY_TAGS = ('highway', 'sac_scale', 'mtb:scale', 'access', 'foot', 'bicycle', 'canoe', 'disused', 'abandoned', 'route')
 LONG = 100_000  # metres: a longer route isn't whole in every tile
 TOLERANCE = 2  # metres a drawn line may leave the mapped one
 BESIDE = 60  # metres apart at most: the two ways of a stretch that's one-way each way
@@ -204,6 +204,7 @@ def element(ref, relations, ways, above):
              'by': tags.get('operator'), 'from': tags.get('from'), 'to': tags.get('to'), 'web': tags.get('website'),
              'of': [n for n in dict.fromkeys(above.get(ref, ())) if n != tags.get('name')],
              'miss': len({w for w in order if w not in here}) + lost, 'shut': round(sum(lens[w] for w, (t, _) in here.items() if shut(t, kind[0]))),
+             'boat': round(sum(lens[w] for w, (t, _) in here.items() if t.get('route') == 'ferry')),
              'sac': {k: round(v) for k, v in sorted(sac.items())}, 'mtb': {k: round(v) for k, v in sorted(mtb.items())}}
     return {'type': 'route', 'id': ref, 'kinds': kind, 'm': round(far), **{k: v for k, v in facts.items() if v}}, lines
 

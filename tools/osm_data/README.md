@@ -174,7 +174,7 @@ mtb, canoe) with their ways' lines as `routes.jsonl.gz`, and the bundle joins th
   passes. One over 100 km has `part: 1`, only the strands that pass the tile, and `at`: `[x, y, …]` of all its tiles.
 - `lines`: `[lowest way ID, polyline (1e-5), metres up, metres down]`, one a strand of ways joined end to end. No up and
   down where the terrain copy has none.
-- `miss`: members the extracts don't have. `shut`: metres that are closed, private or gone. `of`: the routes it's part of.
+- `miss`: members the extracts don't have. `shut`: metres that are closed, private or gone. `boat`: metres by ferry. `of`: the routes it's part of.
 - Its `coverage` is whole tiles: a tile on a border has what the four countries know there.
 
 ## Lit tiles and uphill tiles
