@@ -1,8 +1,9 @@
 """The land's details as vector tiles for Polku's map (Polku #1330): one layer, `land`, zooms 11-14, whose features say
 what they are in `kind`. What the base map's own tiles lack: names of bogs, capes, valleys and other places of the
-terrain, power lines and pylons, masts, dams, rapids, stones and shoals, car parks, and a wetland's kind. The countries'
-own copies carry an object once each (`land.jsonl.gz`, beside the release's identities); the bundle tiles them together.
-Finland is left out: its map draws the National Land Survey's."""
+terrain, power lines and pylons, masts, dams, rapids, stones and shoals, and car parks. Not the wetlands' shapes, which
+the base map has: Sweden's 980,000 were 97 % of the bytes, for one word each. The countries' own copies carry an object
+once each (`land.jsonl.gz`, beside the release's identities); the bundle tiles them together. Finland is left out: its
+map draws the National Land Survey's."""
 
 import gzip
 import json
@@ -10,6 +11,7 @@ import math
 from pathlib import Path
 import re
 import tempfile
+import unicodedata
 
 import osmium
 
@@ -27,13 +29,15 @@ NAMED = {'natural': {'wetland': 14, 'cape': 13, 'peninsula': 12, 'isthmus': 13, 
                      'cliff': 14, 'rock': 14, 'stone': 14, 'bare_rock': 14, 'scree': 14, 'beach': 14, 'shoal': 14, 'reef': 14, 'wood': 14, 'heath': 14,
                      'fell': 13, 'moor': 14, 'plateau': 12, 'mountain_range': 11, 'massif': 11, 'sand': 14, 'dune': 14, 'grassland': 14, 'glacier': 12,
                      'shingle': 14, 'cirque': 13, 'couloir': 14, 'sinkhole': 14, 'crevasse': 14},
-         'landuse': {'forest': 14, 'meadow': 14, 'farmland': 14}, 'place': {'locality': 14}}
-WETLANDS = {'bog', 'string_bog', 'fen', 'swamp', 'marsh', 'reedbed', 'wet_meadow', 'saltmarsh', 'tidalflat'}
+         'landuse': {'forest': 14}, 'place': {'locality': 14}}
 DAMS = {('waterway', 'dam'): 'dam', ('waterway', 'weir'): 'dam', ('waterway', 'lock_gate'): 'lock_gate',
         ('man_made', 'breakwater'): 'breakwater', ('man_made', 'groyne'): 'breakwater'}
 MASTS = {'mast': 'mast', 'communications_tower': 'mast', 'antenna': 'mast', 'tower': 'tower', 'chimney': 'chimney', 'water_tower': 'water_tower', 'silo': 'silo',
          'cairn': 'cairn', 'survey_point': 'survey_point', 'lighthouse': 'lighthouse', 'cross': 'cross'}
 AWASH = {'covers': 'rock_awash', 'awash': 'rock_awash', 'floods': 'rock_awash', 'dry': 'rock_dry', 'always_dry': 'rock_dry', 'always_under_water': 'rock_under', 'submerged': 'rock_under'}
+
+
+WHITE = re.compile('[2-6]|II|IV|V')  # a stretch graded 1 is flat or nearly so
 
 
 def number(value, most):
@@ -53,7 +57,7 @@ def thing(tags, form):
         if power in ('line', 'minor_line'):
             kv = max((number(v, 2e6) or 0 for v in (g('voltage') or '').split(';')), default=0) / 1000
             return {'kind': 'power', 'minor': power == 'minor_line' or None, 'kv': round(kv) or None}, 13
-        if waterway == 'rapids' or waterway in ('river', 'stream') and (g('rapids') == 'yes' or g('whitewater:section_grade')):
+        if waterway == 'rapids' or waterway in ('river', 'stream') and (g('rapids') == 'yes' or WHITE.search(g('whitewater:section_grade') or '')):
             return {'kind': 'rapids', 'grade': g('whitewater:section_grade') or g('whitewater:rapid_grade')}, 11
         for (key, value), kind in DAMS.items():
             if g(key) == value:
@@ -77,8 +81,6 @@ def thing(tags, form):
     if form == 'area':
         if g('amenity') == 'parking' and g('parking') not in ('underground', 'multi-storey', 'rooftop', 'street_side', 'lane'):
             return {'kind': 'parking', 'access': g('access') if g('access') in ('private', 'no', 'customers', 'permit') else None}, 14
-        if natural == 'wetland':
-            return {'kind': 'wetland', 'wetland': g('wetland') if g('wetland') in WETLANDS else None}, 12
         if natural in ('shoal', 'reef'):
             return {'kind': 'shoal'}, 13
         if waterway in ('dam', 'weir') or man_made in ('breakwater', 'groyne'):
@@ -87,9 +89,15 @@ def thing(tags, form):
 
 
 def names(tags):
-    """An object's names: its own, and the Finnish and the Northern Sámi one where they differ."""
+    """An object's names: its own, the Finnish and the Northern Sámi one where they differ, and one in Latin letters where
+    its own has none."""
     name = tags.get('name')
-    return {'name': name, **{k: v for k in ('name:fi', 'name:se') if (v := tags.get(k)) and v != name}} if name else {}
+    if not name:
+        return {}
+    others = {k: v for k in ('name:fi', 'name:se') if (v := tags.get(k)) and v != name}
+    if not any(unicodedata.name(c, '').startswith('LATIN') for c in name):
+        others['name:latin'] = next((v for k in ('name:et', 'name:no', 'name:sv', 'name:fi', 'int_name', 'name:en') if (v := tags.get(k))), None)
+    return {'name': name, **others}
 
 
 def named(tags):
@@ -121,12 +129,13 @@ def feature(geometry, coordinates, properties, zoom):
 
 
 def features(tags, form, coordinates):
-    """An object's features: what it is, and its name as a point, with its own where that's a point too."""
+    """An object's features: what it is, and its name as a point (`label`), one feature where it's a point itself."""
     what, name = thing(tags, form), named(tags)
     if form == 'point':
         if what or name:
             kind = what or ({'kind': name[0]}, name[1])
-            yield feature('Point', coordinates, {**kind[0], **names(tags)}, kind[1])
+            label = {**names(tags), 'label': True if name or what[0]['kind'] == 'rapids' and tags.get('name') else None}
+            yield feature('Point', coordinates, {**kind[0], **(label if kind[0]['kind'] != 'pylon' else {})}, kind[1])
         return
     if what:
         yield feature('LineString' if form == 'line' else 'MultiPolygon', coordinates, {**what[0], **names(tags)}, what[1])
@@ -137,7 +146,7 @@ def features(tags, form, coordinates):
             rings = max(coordinates, key=lambda r: reach(r[0]))
             at, ring = inside(rings), rings[0]
         far = reach(ring)
-        yield feature('Point', at, {'kind': name[0] if name else what[0]['kind'], **names(tags), 'size': round(far, -2) or None},
+        yield feature('Point', at, {'kind': name[0] if name else what[0]['kind'], **names(tags), 'label': True, 'size': int(round(far, -2)) or None},
                       next((z for least, z in REACH if far >= least), 14))
 
 

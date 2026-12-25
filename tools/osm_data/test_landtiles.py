@@ -37,13 +37,16 @@ class ThingTest(unittest.TestCase):
                 ({'man_made': 'tower', 'height': '40'}, 'point', {'kind': 'tower', 'height': 40}),
                 ({'man_made': 'mast', 'height': 'tall'}, 'point', {'kind': 'mast', 'height': None}),
                 ({'seamark:type': 'rock', 'seamark:rock:water_level': 'covers'}, 'point', {'kind': 'rock_awash'}),
-                ({'natural': 'wetland', 'wetland': 'yes'}, 'area', {'kind': 'wetland', 'wetland': None}),
                 ({'amenity': 'parking', 'access': 'private'}, 'area', {'kind': 'parking', 'access': 'private'}),
                 ({'waterway': 'stream', 'whitewater:section_grade': '2'}, 'line', {'kind': 'rapids', 'grade': '2'})]:
             self.assertEqual(landtiles.thing(tags, form)[0], want)
         for tags, form in [({'man_made': 'tower', 'tower:type': 'observation'}, 'point'), ({'amenity': 'parking', 'parking': 'underground'}, 'area'),
-                           ({'power': 'line', 'location': 'underground'}, 'line'), ({'waterway': 'stream'}, 'line'), ({'power': 'pole'}, 'point')]:
+                           ({'power': 'line', 'location': 'underground'}, 'line'), ({'waterway': 'stream'}, 'line'), ({'waterway': 'river', 'whitewater:section_grade': '1'}, 'line'), ({'power': 'pole'}, 'point'), ({'natural': 'wetland'}, 'area')]:
             self.assertIsNone(landtiles.thing(tags, form))
+
+    def test_a_name_in_latin_letters(self):
+        self.assertEqual(landtiles.names({'name': 'Näset', 'name:en': 'Cape'}), {'name': 'Näset'})
+        self.assertEqual(landtiles.names({'name': 'Мыс', 'name:et': 'Neem', 'name:en': 'Cape'}), {'name': 'Мыс', 'name:latin': 'Neem'})
 
     def test_a_label_lies_inside_its_area(self):
         # a horseshoe: the middle of its box is outside it
@@ -66,11 +69,10 @@ class ExtractTest(unittest.TestCase):
             rows = {(k, ref): made for k, ref, made in map(json.loads, gzip.open(one))}
         self.assertEqual(set(rows), {('node', 10), ('node', 11), ('node', 12), ('way', 22), ('way', 23), ('relation', 30)})
         self.assertEqual(counts, {'cape Point': 1, 'mast Point': 1, 'parking MultiPolygon': 1, 'power LineString': 1, 'pylon Point': 1,
-                                  'wetland MultiPolygon': 1, 'wetland Point': 1})
-        self.assertEqual(rows['node', 10][0]['properties'], {'kind': 'cape', 'name': 'Näset', 'name:fi': 'Niemi'})
-        bog, label = rows['relation', 30]
-        self.assertEqual(bog['properties'], {'kind': 'wetland', 'wetland': 'bog', 'name': 'Stormyren'})
-        self.assertEqual(len(bog['geometry']['coordinates'][0]), 2)  # (its hole kept)
+                                  'wetland Point': 1})
+        self.assertEqual(rows['node', 10][0]['properties'], {'kind': 'cape', 'name': 'Näset', 'name:fi': 'Niemi', 'label': True})
+        label, = rows['relation', 30]
+        self.assertEqual(label['properties'], {'kind': 'wetland', 'name': 'Stormyren', 'label': True, 'size': 2200})
         self.assertEqual(label['tippecanoe'], {'minzoom': 13})  # (2.2 km long)
 
 
