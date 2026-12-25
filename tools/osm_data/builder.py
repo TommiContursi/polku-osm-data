@@ -217,9 +217,9 @@ EATERY_TAGS = {'name', 'opening_hours', 'seasonal', 'access'}
 def point_record(element, kind, lon, lat):
     """A place in the points or the eateries product: its kind, one point (a way's or a relation's centre, to about a metre)
     and the tags it keeps."""
-    kept = EATERY_TAGS if place_product(kind) == 'eateries' else POINT_TAGS
+    kept, prefixes = (EATERY_TAGS, ()) if place_product(kind) == 'eateries' else (POINT_TAGS, POINT_PREFIXES)
     return {'type': element['type'], 'id': element['id'], 'kind': kind, 'lon': round(lon, 5), 'lat': round(lat, 5),
-            'tags': {k: v for k, v in element['tags'].items() if k in kept or k.startswith(POINT_PREFIXES)}}
+            'tags': {k: v for k, v in element['tags'].items() if k in kept or k.startswith(prefixes)}}
 
 
 class AreaWays:
@@ -420,7 +420,7 @@ class Stager(osmium.SimpleHandler):
         self.member_bounds = {}
         self.incomplete_inspection = 0
         self.incomplete_places = 0
-        self.incomplete_points = 0
+        self.incomplete_points = dict.fromkeys(PLACE_PRODUCTS, 0)
         self.point_kinds = {}
         self.reedbeds = 0
         self.districts = Districts()
@@ -616,7 +616,7 @@ class Stager(osmium.SimpleHandler):
                 self.incomplete_places += 1
                 tags = None
             if bounds is None and place is not None:
-                self.incomplete_points += 1  # (as a stay: its whole copy is in the neighbouring country's build)
+                self.incomplete_points[place_product(place[0])] += 1  # (as a stay: its whole copy is in the neighbouring country's build)
                 place = None
             incomplete = bounds is None
             if incomplete and inspection is None:
@@ -914,8 +914,7 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
             stats['products']['inspection']['incomplete_relations'] = handler.incomplete_inspection
             stats['products']['places']['incomplete_left_out'] = handler.incomplete_places
             for name, kinds in PLACE_PRODUCTS.items():
-                stats['products'][name]['kinds'] = {k: n for k, n in sorted(handler.point_kinds.items()) if k in kinds}
-            stats['products']['points']['incomplete_left_out'] = handler.incomplete_points
+                stats['products'][name].update(kinds={k: n for k, n in sorted(handler.point_kinds.items()) if k in kinds}, incomplete_left_out=handler.incomplete_points[name])
             # tagged reedbeds osmium couldn't assemble (broken rings, missing members) stay generic wetland on the map
             stats['products']['wetlands']['unassembled'] = handler.reedbeds_tagged - handler.reedbeds
             # districts osmium couldn't assemble (cut by the extract's edge, broken rings) have no name; the map names others
