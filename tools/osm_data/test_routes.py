@@ -53,6 +53,9 @@ class RouteTests(unittest.TestCase):
     def test_a_stage_that_is_not_here_is_missing(self):
         relations = {1: (['hiking'], {'route': 'hiking'}, [['w', 1, ''], ['r', 77, '']])}
         self.assertEqual(routes.element(1, relations, {1: ({}, [A, B])}, {})[0]['miss'], 1)
+        # a trail whose one stage is here is there once, as the stage
+        relations = {1: (['hiking'], {'route': 'hiking'}, [['r', 2, '']]), 2: (['hiking'], {'route': 'hiking'}, [['w', 1, '']])}
+        self.assertEqual([routes.element(i, relations, {1: ({}, [A, B])}, {}) is None for i in (1, 2)], [True, False])
 
     def test_a_route_over_a_border_is_whole(self):
         osm = '<osm version="0.6"><node id="1" lon="24.5" lat="60.3"/><node id="2" lon="24.501" lat="60.3"/><node id="3" lon="24.501" lat="60.301"/>%s' \

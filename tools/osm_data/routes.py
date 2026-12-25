@@ -178,8 +178,8 @@ def shut(tags, kind):
 
 def element(ref, relations, ways, above):
     """A route's facts and its strands, or None for one with no line, or that isn't there."""
-    kind, tags, _ = relations[ref]
-    if tags.get('state') in GONE:
+    kind, tags, own = relations[ref]
+    if tags.get('state') in GONE or len(own) == 1 and own[0][0] == 'r' and own[0][1] in relations:  # (one stage: that's the route)
         return None
     listed, inside, lost = members(relations, ref)
     main = [(w, r) for w, r in listed if r.split(':')[0] not in SIDE] or listed
