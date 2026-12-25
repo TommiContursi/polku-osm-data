@@ -35,18 +35,36 @@ class ThingTest(unittest.TestCase):
                 ({'power': 'line', 'voltage': '400000;110000'}, 'line', {'kind': 'power', 'minor': None, 'kv': 400}),
                 ({'power': 'minor_line'}, 'line', {'kind': 'power', 'minor': True, 'kv': None}),
                 ({'man_made': 'tower', 'height': '40'}, 'point', {'kind': 'tower', 'height': 40}),
+                ({'man_made': 'tower', 'tower:type': 'communication', 'height': '300 ft'}, 'area', {'kind': 'mast', 'height': 91.4}),
                 ({'man_made': 'mast', 'height': 'tall'}, 'point', {'kind': 'mast', 'height': None}),
+                ({'seamark:type': 'rock'}, 'point', {'kind': 'rock_water'}),
+                ({'waterway': 'dam', 'man_made': 'embankment'}, 'area', {'kind': 'dam'}),
+                ({'amenity': 'parking', 'access': 'residents'}, 'area', {'kind': 'parking', 'access': 'private'}),
+                ({'amenity': 'parking', 'access': 'permissive'}, 'area', {'kind': 'parking', 'access': None}),
                 ({'seamark:type': 'rock', 'seamark:rock:water_level': 'covers'}, 'point', {'kind': 'rock_awash'}),
                 ({'amenity': 'parking', 'access': 'private'}, 'area', {'kind': 'parking', 'access': 'private'}),
                 ({'waterway': 'stream', 'whitewater:section_grade': '2'}, 'line', {'kind': 'rapids', 'grade': '2'})]:
             self.assertEqual(landtiles.thing(tags, form)[0], want)
         for tags, form in [({'man_made': 'tower', 'tower:type': 'observation'}, 'point'), ({'amenity': 'parking', 'parking': 'underground'}, 'area'),
-                           ({'power': 'line', 'location': 'underground'}, 'line'), ({'waterway': 'stream'}, 'line'), ({'waterway': 'river', 'whitewater:section_grade': '1'}, 'line'), ({'power': 'pole'}, 'point'), ({'natural': 'wetland'}, 'area')]:
+                           ({'power': 'line', 'location': 'underground'}, 'line'), ({'power': 'line', 'abandoned': 'yes'}, 'line'),
+                           ({'man_made': 'mast', 'tower:type': 'lighting'}, 'point'), ({'waterway': 'stream'}, 'line'), ({'waterway': 'river', 'whitewater:section_grade': '1'}, 'line'), ({'power': 'pole'}, 'point'), ({'natural': 'wetland'}, 'area')]:
             self.assertIsNone(landtiles.thing(tags, form))
 
     def test_a_name_in_latin_letters(self):
         self.assertEqual(landtiles.names({'name': 'Näset', 'name:en': 'Cape'}), {'name': 'Näset'})
         self.assertEqual(landtiles.names({'name': 'Мыс', 'name:et': 'Neem', 'name:en': 'Cape'}), {'name': 'Мыс', 'name:latin': 'Neem'})
+        self.assertEqual(landtiles.names({'name': 'Kvikkjokk', 'name:smj': 'Huhttán'}), {'name': 'Kvikkjokk', 'name:sami': 'Huhttán'})
+
+    def test_a_rapids_name_is_its_own_not_its_rivers(self):
+        made = lambda tags, *line: [(f['geometry']['type'], f['properties'].get('name')) for f in landtiles.features(tags, 'line', [list(p) for p in line])]
+        here, far = ((16.0, 65.0), (16.01, 65.0)), ((16.0, 65.0), (16.0, 65.1))
+        self.assertEqual(made({'waterway': 'rapids', 'name': 'Renforsen'}, *here), [('LineString', 'Renforsen'), ('Point', 'Renforsen')])
+        self.assertEqual(made({'waterway': 'river', 'rapids': 'yes', 'name': 'Vindelälven'}, *here), [('LineString', None)])
+        self.assertEqual(made({'waterway': 'river', 'rapids': 'yes', 'name': 'Figgjo'}, *far), [])
+
+    def test_a_chimney_with_an_outline_is_a_point(self):
+        made, = landtiles.features({'man_made': 'chimney', 'height': '60'}, 'area', [[[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]]])
+        self.assertEqual((made['geometry'], made['properties']), ({'type': 'Point', 'coordinates': [1.0, 1.0]}, {'kind': 'chimney', 'height': 60}))
 
     def test_a_label_lies_inside_its_area(self):
         # a horseshoe: the middle of its box is outside it
@@ -56,6 +74,8 @@ class ThingTest(unittest.TestCase):
         # and never in a hole
         x, y = landtiles.inside([[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]], [[3, 1], [9, 1], [9, 9], [3, 9], [3, 1]]])
         self.assertTrue(x < 3 or x > 9 or y < 1 or y > 9, (x, y))
+        # and one as flat as a line has one too
+        self.assertEqual(landtiles.inside([[[0, 5], [10, 5], [4, 5], [0, 5]]]), [0, 5])
 
 
 class ExtractTest(unittest.TestCase):
@@ -95,8 +115,16 @@ class BorderTest(unittest.TestCase):
 
 
 class TilesTest(unittest.TestCase):
+    def test_a_name_twice_in_one_place_is_on_the_map_once(self):
+        at = lambda ref, lon, **more: ['way', ref, [landtiles.feature('Point', [lon, 62.1], {'kind': 'wetland', 'name': 'Stormyren', 'label': True, **more}, 14)]]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sweden.gz'
+            path.write_bytes(gzip.compress(b''.join(json.dumps(r).encode() + b'\n' for r in (at(1, 12.3), at(2, 12.31, size=1500), at(3, 12.4)))))
+            labels = [f['geometry']['coordinates'][0] for f in landtiles.land([path], landtiles.Border()) if 'label' in f['properties']]
+        self.assertEqual(labels, [12.31, 12.4])  # (the larger, and one 5 km away)
+
     def test_two_countries_copies_make_one_map(self):
-        at = lambda ref, lon, zoom=12: ['node', ref, [landtiles.feature('Point', [lon, 62.1], {'kind': 'cape', 'name': f'Cape {ref}'}, zoom)]]
+        at = lambda ref, lon, zoom=12, **more: ['node', ref, [landtiles.feature('Point', [lon, 62.1], {'kind': 'cape', 'name': f'Cape {ref}', **more}, zoom)]]
         with tempfile.TemporaryDirectory() as tmp:
             paths = [Path(tmp) / n for n in ('sweden.gz', 'norway.gz')]
             for path, rows in zip(paths, ([at(1, 12.3), at(2, 12.31, 14)], [at(1, 12.3), at(3, 26.0)])):  # (3 is in Finland)

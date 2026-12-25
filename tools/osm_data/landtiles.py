@@ -21,7 +21,7 @@ ZOOMS = range(11, 15)
 LAYER = 'land'
 FILE = 'land.jsonl.gz'
 OUTLINE = Path(__file__).resolve().parents[2] / 'data/finland-land.geojson'  # Finland's border, to 100 m
-KEYS = ('natural', 'power', 'man_made', 'waterway', 'amenity', 'place', 'landuse', 'seamark:type', 'whitewater:section_grade')
+KEYS = ('natural', 'power', 'man_made', 'waterway', 'amenity', 'place', 'landuse', 'seamark:type', 'whitewater:section_grade', 'whitewater:rapid_grade')
 
 # A name's first zoom by how far its area reaches, metres; a point has no size, so its kind says
 REACH = [(8000, 11), (3000, 12), (1200, 13)]
@@ -32,25 +32,30 @@ NAMED = {'natural': {'wetland': 14, 'cape': 13, 'peninsula': 12, 'isthmus': 13, 
          'landuse': {'forest': 14}, 'place': {'locality': 14}}
 DAMS = {('waterway', 'dam'): 'dam', ('waterway', 'weir'): 'dam', ('waterway', 'lock_gate'): 'lock_gate',
         ('man_made', 'breakwater'): 'breakwater', ('man_made', 'groyne'): 'breakwater'}
-MASTS = {'mast': 'mast', 'communications_tower': 'mast', 'antenna': 'mast', 'tower': 'tower', 'chimney': 'chimney', 'water_tower': 'water_tower', 'silo': 'silo',
+MASTS = {'mast': 'mast', 'communications_tower': 'mast', 'antenna': 'mast', 'tower': 'tower',  # (a tower for telecoms is a mast)
+         'chimney': 'chimney', 'water_tower': 'water_tower', 'silo': 'silo',
          'cairn': 'cairn', 'survey_point': 'survey_point', 'lighthouse': 'lighthouse', 'cross': 'cross'}
-AWASH = {'covers': 'rock_awash', 'awash': 'rock_awash', 'floods': 'rock_awash', 'dry': 'rock_dry', 'always_dry': 'rock_dry', 'always_under_water': 'rock_under', 'submerged': 'rock_under'}
+AWASH = {None: 'rock_water', 'covers': 'rock_awash', 'awash': 'rock_awash', 'floods': 'rock_awash', 'dry': 'rock_dry', 'always_dry': 'rock_dry', 'always_under_water': 'rock_under', 'submerged': 'rock_under'}
 
 
+OPEN = {None, 'yes', 'public', 'permissive', 'destination', 'designated', 'unknown'}  # a car park's access that's nothing to say
+SAMI = ('name:se', 'name:smj', 'name:sma', 'name:smn', 'name:sms')
+SAME = 1000  # metres: a name again this near is the same place, mapped twice (a bog and its locality)
+STRETCH = 3000  # metres: a river tagged as rapids for longer is a river that has some
 WHITE = re.compile('[2-6]|II|IV|V')  # a stretch graded 1 is flat or nearly so
 
 
 def number(value, most):
     """The first number of a tag as metres or kilovolts, None where it says none or one that can't be."""
-    found = re.match(r'\s*(\d+(?:[.,]\d+)?)', value or '')
-    n = float(found[1].replace(',', '.')) if found else 0
+    found = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*(ft|')?", value or '')
+    n = float(found[1].replace(',', '.')) * (0.3048 if found[2] else 1) if found else 0
     return (int(n) if n == int(n) else round(n, 1)) if 0 < n <= most else None
 
 
 def thing(tags, form):
     """What the map can draw or name of an object's `form` ('point', 'line' or 'area'): (properties, first zoom) or None."""
     g = tags.get
-    if g('location') in ('underground', 'underwater') or g('tunnel') == 'yes':
+    if g('location') in ('underground', 'underwater') or 'yes' in (g('tunnel'), g('abandoned'), g('disused')):
         return None
     natural, man_made, power, waterway = g('natural'), g('man_made'), g('power'), g('waterway')
     if form == 'line':
@@ -68,33 +73,35 @@ def thing(tags, form):
             return {'kind': 'pylon'}, 14
         if power == 'generator' and g('generator:source') == 'wind':
             return {'kind': 'turbine', 'height': number(g('height:hub') or g('height'), 400)}, 13
-        if man_made in MASTS and not (man_made == 'tower' and g('tower:type') in ('observation', 'watchtower')):
-            return {'kind': MASTS[man_made], 'height': number(g('height'), 700)}, 14
         if waterway == 'rapids' or g('whitewater:rapid_grade'):
             return {'kind': 'rapids', 'grade': g('whitewater:rapid_grade')}, 13
         if waterway == 'lock_gate':
             return {'kind': 'lock_gate'}, 14
         if g('seamark:type') == 'rock':
-            return {'kind': AWASH.get(g('seamark:rock:water_level'), 'rock_under')}, 14
+            return {'kind': AWASH.get(g('seamark:rock:water_level'), 'rock_water')}, 14
         if natural in ('stone', 'rock'):
             return {'kind': 'stone'}, 14
     if form == 'area':
         if g('amenity') == 'parking' and g('parking') not in ('underground', 'multi-storey', 'rooftop', 'street_side', 'lane'):
-            return {'kind': 'parking', 'access': g('access') if g('access') in ('private', 'no', 'customers', 'permit') else None}, 14
+            access = g('access')
+            return {'kind': 'parking', 'access': None if access in OPEN else access if access in ('customers', 'permit') else 'private'}, 14
         if natural in ('shoal', 'reef'):
             return {'kind': 'shoal'}, 13
         if waterway in ('dam', 'weir') or man_made in ('breakwater', 'groyne'):
-            return {'kind': 'breakwater' if man_made else 'dam'}, 14
+            return {'kind': 'dam' if waterway in ('dam', 'weir') else 'breakwater'}, 14
+    # (a point or its outline; one to look out from is a place on the map already, and a mast for lamps isn't one to find your way by)
+    if man_made in MASTS and g('tower:type') not in ('observation', 'watchtower', 'lighting'):
+        return {'kind': 'mast' if g('tower:type') == 'communication' else MASTS[man_made], 'height': number(g('height'), 700)}, 14
     return None
 
 
 def names(tags):
-    """An object's names: its own, the Finnish and the Northern Sámi one where they differ, and one in Latin letters where
-    its own has none."""
+    """An object's names: its own, the Finnish and the Sámi one where they differ, and one in Latin letters where its own
+    has none."""
     name = tags.get('name')
     if not name:
         return {}
-    others = {k: v for k in ('name:fi', 'name:se') if (v := tags.get(k)) and v != name}
+    others = {k: v for k, v in (('name:fi', tags.get('name:fi')), ('name:sami', next(filter(None, map(tags.get, SAMI)), None))) if v and v != name}
     if not any(unicodedata.name(c, '').startswith('LATIN') for c in name):
         others['name:latin'] = next((v for k in ('name:et', 'name:no', 'name:sv', 'name:fi', 'int_name', 'name:en') if (v := tags.get(k))), None)
     return {'name': name, **others}
@@ -119,7 +126,7 @@ def inside(rings):
     for part in (0.5, 0.35, 0.65, 0.2, 0.8):
         y = south + (north - south) * part
         xs = sorted(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) for ring in rings for a, b in zip(ring, ring[1:]) if (a[1] > y) != (b[1] > y))
-        best = max(best, *((b - a, (a + b) / 2, y) for a, b in zip(xs[::2], xs[1::2])), key=lambda x: x[0])
+        best = max([best, *((b - a, (a + b) / 2, y) for a, b in zip(xs[::2], xs[1::2]))], key=lambda x: x[0])  # (none in one as flat as a line)
     return [round(best[1], 6), round(best[2], 6)]
 
 
@@ -137,7 +144,14 @@ def features(tags, form, coordinates):
             label = {**names(tags), 'label': True if name or what[0]['kind'] == 'rapids' and tags.get('name') else None}
             yield feature('Point', coordinates, {**kind[0], **(label if kind[0]['kind'] != 'pylon' else {})}, kind[1])
         return
-    if what:
+    if what and tags.get('waterway') in ('river', 'stream'):
+        # (rapids on a river's own line: its name is the river's)
+        tags = {'name': tags.get('whitewater:section_name')}
+        if reach(coordinates) > STRETCH:
+            return
+    if what and what[0]['kind'] in MASTS.values():
+        yield feature('Point', inside(max(coordinates, key=lambda r: reach(r[0]))), {**what[0], **names(tags)}, what[1])
+    elif what:
         yield feature('LineString' if form == 'line' else 'MultiPolygon', coordinates, {**what[0], **names(tags)}, what[1])
     if name or what and tags.get('name') and what[0]['kind'] in ('rapids', 'dam', 'breakwater'):
         if form == 'line':
@@ -233,8 +247,8 @@ def abroad(f, finland):
     return {**f, 'geometry': {'type': 'MultiLineString', 'coordinates': runs}} if runs else None
 
 
-def land(paths, finland):
-    """Every object of the countries' copies once, its features outside Finland."""
+def copies(paths):
+    """Every object of the countries' copies once."""
     seen = set()
     for path in paths:
         with gzip.open(path) as rows:
@@ -242,7 +256,35 @@ def land(paths, finland):
                 kind, ref, made = json.loads(row)
                 if (kind, ref) not in seen:
                     seen.add((kind, ref))
-                    yield from (f for f in (abroad(f, finland) for f in made) if f)
+                    yield (kind, ref), made
+
+
+def twice(paths):
+    """The objects whose name is on the map already within SAME of them, at a larger one."""
+    spots, again = {}, set()
+    for key, made in copies(paths):
+        for f in made:
+            if f['properties'].get('label'):
+                spots.setdefault(f['properties']['name'], []).append((-f['properties'].get('size', 0), key, f['geometry']['coordinates']))
+    for near in spots.values():
+        kept = []
+        for _, key, at in sorted(near):
+            if any(reach([at, there]) < SAME for there in kept):
+                again.add(key)
+            else:
+                kept.append(at)
+    return again
+
+
+def land(paths, finland):
+    """The objects' features outside Finland, a name once where a place has it twice."""
+    again = twice(paths)
+    for key, made in copies(paths):
+        for f in made:
+            if key in again:
+                f['properties'].pop('label', None)
+            if f := abroad(f, finland):
+                yield f
 
 
 def build(paths, output, *, attribution):

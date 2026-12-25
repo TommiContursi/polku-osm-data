@@ -90,6 +90,18 @@ class CountryTests(unittest.TestCase):
             local_release(out);validate(current(m),pointed=True)
             self.assertEqual([current(m)['datasets'][k+'points']['kinds'] for k in ('','sweden-')],[['spring'],['spring','toilets']],'each country keeps its kinds of place')
 
+    def test_country_builds_from_before_the_land_details_bundle_without_them(self):
+        module=self.module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);paths=self.inputs(root)
+            def drop(p):
+                (p/landtiles.FILE).unlink();m=json.loads((p/'manifest.json').read_text())
+                m['files']=[f for f in m['files'] if f['path']!=landtiles.FILE];(p/'manifest.json').write_text(json.dumps(m))
+            drop(paths[1])
+            with self.assertRaisesRegex(ValueError,'land details'):module.bundle(paths,root/'some')
+            drop(paths[2]);drop(paths[3])
+            self.assertFalse(any(d.get('kind')=='landtiles' for d in module.bundle(paths,root/'none')['datasets'].values()))
+
     def test_only_finland_may_bring_nls_surface_estimates(self):
         module=self.module()
         geometry=importlib.import_module('tools.osm_data.geometry_source')

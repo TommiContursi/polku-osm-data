@@ -122,8 +122,11 @@ def vector_tiles(inputs, stage, datasets, terrain):
     cycleways=[m['datasets']['trails'].get('cycleways') is True for m in ms]
     abroad=[c for c in COUNTRIES if c!='finland']  # (Finland's map draws its survey's: landtiles.py)
     kinds={'trailtiles':(trailtiles.LAYER,{'cycleways':all(cycleways)},trailtiles.build(list(zip(archives('trails'),cycleways)),stage,attribution=credit)),
-           'littiles':(littiles.LAYER,{},littiles.build(archives('lit'),stage,attribution=credit)),
-           'landtiles':(landtiles.LAYER,{},landtiles.build([inputs[c][0]/landtiles.FILE for c in abroad],stage,attribution=credit))}
+           'littiles':(littiles.LAYER,{},littiles.build(archives('lit'),stage,attribution=credit))}
+    land=[path for c in abroad if (path:=inputs[c][0]/landtiles.FILE).exists()]
+    if land:  # (country builds from before 2026-12-26 have none)
+        if len(land)!=len(abroad):raise ValueError('Some countries lack their land details')
+        kinds['landtiles']=(landtiles.LAYER,{},landtiles.build(land,stage,attribution=credit))
     if terrain:
         from tools.osm_data import uphill  # (numpy and rasterio are needed only here)
         kinds['uptiles']=(uphill.LAYER,{},uphill.build(archives('trails'),stage,attribution=credit,terrain=terrain))
