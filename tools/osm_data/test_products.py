@@ -205,6 +205,26 @@ class ProductTests(unittest.TestCase):
         self.assertEqual({k: measured[k] for k in ('features', 'named_by_the_map', 'numbered', 'unassembled')},
                          {'features': 2, 'named_by_the_map': 1, 'numbered': 1, 'unassembled': 1})
 
+    def test_eateries_are_a_product_of_their_own_and_an_object_is_in_one_of_the_two(self):
+        node = lambda i, *tags: f'<node id="{i}" lon="{0.001 * (i - 49)}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
+        nodes = (node(50, ('amenity', 'cafe'), ('name', 'Kahvila'), ('opening_hours', 'Mo-Fr 08:00-16:00'), ('website', 'https://example.com'), ('cuisine', 'coffee_shop'))
+                 + node(51, ('amenity', 'fast_food'), ('access', 'customers')) + node(52, ('amenity', 'pub'), ('seasonal', 'summer'))
+                 + node(53, ('amenity', 'restaurant'), ('access', 'private')) + node(54, ('amenity', 'cafe'), ('shop', 'bakery')) + node(55, ('amenity', 'toilets')))
+        way = '<way id="60"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/><tag k="building" v="yes"/><tag k="amenity" v="restaurant"/></way>'
+        rel = '<relation id="201"><member type="way" ref="60" role="outer"/><tag k="type" v="multipolygon"/><tag k="amenity" v="bar"/></relation>'
+        out, manifest = self.build(OSM.replace('  <way id="10">', nodes + way + '  <way id="10">').replace('</osm>', rel + '</osm>'))
+        self.assertEqual((manifest['datasets']['eateries']['zoom'], manifest['datasets']['eateries']['kinds']), (12, ['cafe', 'restaurant', 'bar']))
+        self.assertFalse({'cafe', 'restaurant', 'bar'} & set(manifest['datasets']['points']['kinds']))
+        els = {e['id']: e for e in self.tile(out, 'eateries', 12)}
+        self.assertEqual({i: e['kind'] for i, e in els.items()}, {50: 'cafe', 51: 'restaurant', 52: 'bar', 60: 'restaurant', 201: 'bar'})  # not the private one (53)
+        self.assertEqual(els[50], {'type': 'node', 'id': 50, 'kind': 'cafe', 'lon': 0.001, 'lat': -0.005, 'tags': {'name': 'Kahvila', 'opening_hours': 'Mo-Fr 08:00-16:00'}})
+        self.assertEqual((els[51]['tags'], els[52]['tags']), ({'access': 'customers'}, {'seasonal': 'summer'}))
+        self.assertEqual({e['id']: e['kind'] for e in self.tile(out, 'points', 12)}, {54: 'groceries', 55: 'toilets'})  # a bakery with a café is a shop, once
+        inspected = {(e['type'], e['id']): e for e in self.tile(out, 'inspection', 14)}
+        self.assertEqual(inspected['node', 50]['tags']['website'], 'https://example.com')
+        measured = json.loads((out / 'measurements.json').read_bytes())['products']
+        self.assertEqual((measured['eateries']['kinds'], measured['points']['kinds']), ({'bar': 2, 'cafe': 1, 'restaurant': 2}, {'groceries': 1, 'toilets': 1}))
+
     def test_points_are_places_by_kind_each_one_point_with_the_tags_its_card_reads(self):
         node = lambda i, lon, *tags: f'<node id="{i}" lon="{lon}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
         nodes = (node(50, 0.001, ('leisure', 'firepit')) + node(51, 0.002, ('amenity', 'bbq')) + node(52, 0.003, ('natural', 'spring'), ('drinking_water', 'yes'))
@@ -223,7 +243,7 @@ class ProductTests(unittest.TestCase):
         record = manifest['datasets']['points']
         self.assertEqual((record['zoom'], record['kinds']), (12, [kind for kind, _ in builder.POINT_KINDS]))
         els = {e['id']: e for e in self.tile(out, 'points', 12)}
-        # no undrinkable drinking water (54), private toilets (55), peak, tree (Polku #1577), clothes shop or café (the base map's), bus shelter (66)
+        # no undrinkable drinking water (54), private toilets (55), peak, tree (Polku #1577), clothes shop (the base map's), café (the eateries'), bus shelter (66)
         self.assertEqual({i: e['kind'] for i, e in els.items()},
                          {50: 'firepit', 51: 'firepit', 52: 'spring', 53: 'cave', 56: 'lean_to', 57: 'well_or_tap', 59: 'bench',
                           61: 'bike_shop', 63: 'hospital', 60: 'bunker', 201: 'campsite', 203: 'groceries', 67: 'toilets'})

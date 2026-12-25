@@ -104,7 +104,7 @@ LICENSE = {
     'name': 'Open Database License 1.0',
     'url': 'https://opendatacommons.org/licenses/odbl/1-0/',
 }
-PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'barriers': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12, 'districts': 12}
+PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'barriers': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12, 'eateries': 12, 'districts': 12}
 # Finland's NLS surface estimates (Polku #1799): only when a sidecar is given, so not one of every country's products
 ZOOMS = {**PRODUCT_ZOOMS, 'nls': 12}
 NLS_LICENSE = {'name': 'Creative Commons Attribution 4.0', 'url': 'https://creativecommons.org/licenses/by/4.0/'}
@@ -183,13 +183,26 @@ POINT_KINDS = (
     ('trailhead', _is('highway', 'trailhead')),
     ('waterfall', _is('waterway', 'waterfall')),
 )
+# Places to eat and drink, in a product of their own: a town has more of them than of most kinds above, and the map, which
+# reads the points, doesn't draw them. An object that is one of the kinds above too (a bakery with a café) stays there.
+EATERY_KINDS = (
+    ('cafe', _is('amenity', 'cafe', 'ice_cream')),
+    ('restaurant', _is('amenity', 'restaurant', 'fast_food', 'food_court')),
+    ('bar', _is('amenity', 'pub', 'bar', 'biergarten')),
+)
+PLACE_PRODUCTS = {'points': tuple(kind for kind, _ in POINT_KINDS), 'eateries': tuple(kind for kind, _ in EATERY_KINDS)}
 
 
 def point_kind(tags):
     """An object's kind of place, or None: none takes a place you may not use, nor drinking water marked undrinkable."""
     if tags.get('access') in {'private', 'no'} or tags.get('drinking_water') == 'no' and tags.get('amenity') == 'drinking_water':
         return None
-    return next((kind for kind, test in POINT_KINDS if test(tags)), None)
+    return next((kind for kind, test in (*POINT_KINDS, *EATERY_KINDS) if test(tags)), None)
+
+
+def place_product(kind):
+    """The product that holds a kind of place."""
+    return next(name for name, kinds in PLACE_PRODUCTS.items() if kind in kinds)
 
 
 # What a place's record keeps of its tags: what its card, a list of places and search read. Every tag stays in inspection.
@@ -198,13 +211,15 @@ POINT_TAGS = {'name', 'name:fi', 'name:sv', 'name:en', 'ref', 'operator', 'openi
               'survey:date', 'phone', 'contact:phone', 'website', 'contact:website', 'emergency', 'defibrillator:location', 'indoor',
               'beds', 'reservation', 'capacity', 'covered', 'information', 'tower:type', 'ele', 'height', 'network', 'rental'}
 POINT_PREFIXES = ('service:bicycle:', 'socket:')
+EATERY_TAGS = {'name', 'opening_hours', 'seasonal', 'access'}
 
 
 def point_record(element, kind, lon, lat):
-    """A place in the points product: its kind, one point (a way's or a relation's centre, to about a metre) and the tags
-    it keeps."""
+    """A place in the points or the eateries product: its kind, one point (a way's or a relation's centre, to about a metre)
+    and the tags it keeps."""
+    kept = EATERY_TAGS if place_product(kind) == 'eateries' else POINT_TAGS
     return {'type': element['type'], 'id': element['id'], 'kind': kind, 'lon': round(lon, 5), 'lat': round(lat, 5),
-            'tags': {k: v for k, v in element['tags'].items() if k in POINT_TAGS or k.startswith(POINT_PREFIXES)}}
+            'tags': {k: v for k, v in element['tags'].items() if k in kept or k.startswith(POINT_PREFIXES)}}
 
 
 class AreaWays:
@@ -264,8 +279,8 @@ def products(kind, tags):
         result.append('barriers')
     if is_stay(tags):
         result.append('places')
-    if point_kind(tags):
-        result.append('points')
+    if place := point_kind(tags):
+        result.append(place_product(place))
     if h or inspectable(tags) or result:
         result.append('inspection')
     return result
@@ -338,6 +353,8 @@ with their name, Swedish name and level.
 Point records are places by kind (builder.py's POINT_KINDS), each one point
 (a node, or a way's or a relation's centre) with its kind and the tags in
 POINT_TAGS; the manifest's points record lists the kinds the release keeps.
+Eatery records are the same for cafés, restaurants, pubs and bars
+(EATERY_KINDS), with the tags in EATERY_TAGS.
 
 Road/path relation records contain only the eligible way members present in each tile. Overnight place records retain their original member references and roles.
 member_count is the original relation member count; each member's index is
@@ -417,14 +434,15 @@ class Stager(osmium.SimpleHandler):
             self.db.execute('INSERT INTO geometry_roots VALUES (?,?,?,?)',(kind,ref,int(area),int(inspection)))
 
     def product(self, names, element, xy_tiles):
-        if 'points' in names and 'kind' not in element:
+        place = next((n for n in names if n in PLACE_PRODUCTS), None)
+        if place and 'kind' not in element:
             # a place is stored apart from its object, which other products keep whole: one point in one tile
-            names = [n for n in names if n != 'points']
+            names = [n for n in names if n != place]
             kind = point_kind(element['tags'])
             lon, lat = (element['lon'], element['lat']) if 'lon' in element else (element['center']['lon'], element['center']['lat'])
             self.point_kinds[kind] = self.point_kinds.get(kind, 0) + 1
             record = point_record(element, kind, lon, lat)  # (its tile from the rounded point, which a reader looks it up by)
-            self.product(['points'], record, [tuple(map(math.floor, tile_point(record['lon'], record['lat'])))])
+            self.product([place], record, [tuple(map(math.floor, tile_point(record['lon'], record['lat'])))])
         if not names:
             return
         # an area or a place is stored apart from its way or relation, which other products keep with all tags; a tile's places
@@ -498,13 +516,13 @@ class Stager(osmium.SimpleHandler):
                 self.nls_applied += 1
             else:
                 self.nls_stale += 1
-        if ('w', way.id) in self.needed or 'places' in names or 'inspection' in names or 'points' in names:
+        if ('w', way.id) in self.needed or {'places', 'inspection', *PLACE_PRODUCTS} & set(names):
             bounds = [min(p['lon'] for p in geometry), min(p['lat'] for p in geometry),
                       max(p['lon'] for p in geometry), max(p['lat'] for p in geometry)]
             if ('w', way.id) in self.needed:
                 self.member_bounds['w', way.id] = bounds
         element = json.loads(body)
-        if 'places' in names or 'inspection' in names or 'points' in names:
+        if {'places', 'inspection', *PLACE_PRODUCTS} & set(names):
             element['center'] = {'lon': round((bounds[0] + bounds[2]) / 2, 7), 'lat': round((bounds[1] + bounds[3]) / 2, 7)}
             # A way's centre can be away from its edges; nearby searches index both.
             p = tile_point(element['center']['lon'], element['center']['lat'])
@@ -612,7 +630,7 @@ class Stager(osmium.SimpleHandler):
                 bounds = [min(p[0] for p in known), min(p[1] for p in known), max(p[2] for p in known), max(p[3] for p in known)]
             center = {'lon': round((bounds[0] + bounds[2]) / 2, 7), 'lat': round((bounds[1] + bounds[3]) / 2, 7)}
             point = tile_point(center['lon'], center['lat'])
-            names = (['places'] if tags is not None else []) + (['inspection'] if inspection is not None else []) + (['points'] if place else [])
+            names = (['places'] if tags is not None else []) + (['inspection'] if inspection is not None else []) + ([place_product(place[0])] if place else [])
             tiles = segment_tiles(point, point)
             if inspection is not None:
                 # Exact relation inspection can start on any member or in its interior, far from its centre.
@@ -895,7 +913,9 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
                 stats['products']['nls'].update(sidecar_rows=len(nls), stale=handler.nls_stale)
             stats['products']['inspection']['incomplete_relations'] = handler.incomplete_inspection
             stats['products']['places']['incomplete_left_out'] = handler.incomplete_places
-            stats['products']['points'].update(kinds=dict(sorted(handler.point_kinds.items())), incomplete_left_out=handler.incomplete_points)
+            for name, kinds in PLACE_PRODUCTS.items():
+                stats['products'][name]['kinds'] = {k: n for k, n in sorted(handler.point_kinds.items()) if k in kinds}
+            stats['products']['points']['incomplete_left_out'] = handler.incomplete_points
             # tagged reedbeds osmium couldn't assemble (broken rings, missing members) stay generic wetland on the map
             stats['products']['wetlands']['unassembled'] = handler.reedbeds_tagged - handler.reedbeds
             # districts osmium couldn't assemble (cut by the extract's edge, broken rings) have no name; the map names others
@@ -945,8 +965,8 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
                               'tiles': product['tiles'], 'features': product['features']}
             if name == 'inspection':
                 datasets[name]['nearby_complete'] = product['incomplete_relations'] == 0
-            if name == 'points':
-                datasets[name]['kinds'] = [kind for kind, _ in POINT_KINDS]  # what Polku reads as mapped or not here, never as missing
+            if name in PLACE_PRODUCTS:
+                datasets[name]['kinds'] = [*PLACE_PRODUCTS[name]]  # what Polku reads as mapped or not here, never as missing
             if name == 'trails' and 'cycleway' in TRAIL_HIGHWAYS:
                 datasets[name]['cycleways'] = True
             if name == 'nls':
