@@ -24,6 +24,7 @@ from pmtiles.writer import Writer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.osm_data.geometry import area_tags, inspectable, encoded as json_bytes
+from tools.osm_data import routes
 from tools.osm_data.districts import Districts, is_district
 
 
@@ -902,6 +903,7 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
             d = handler.districts
             stats['products']['districts'].update(unassembled=d.tagged - d.built, named_by_the_map=d.named, numbered=d.numbered)
             write_identities(db, stage / 'identities.jsonl.gz')
+            stats['routes'] = routes.collect(lambda entity: [str(source)], stage / 'routes.jsonl.gz')
             with (stage/'geometry-roots.jsonl.gz').open('wb') as raw, gzip.GzipFile(filename='',mode='wb',fileobj=raw,mtime=0) as out:
                 for kind,ref,area,inspection,sha in db.execute('''SELECT r.type,r.id,r.area,r.inspection,i.sha256
                         FROM geometry_roots r LEFT JOIN identities i ON i.type=r.type AND i.id=r.id ORDER BY r.type,r.id'''):
@@ -960,7 +962,7 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
             coverage = json.loads((Path(__file__).resolve().parents[2] / f'data/{country}-coverage.geojson').read_bytes())
         content_hash = hashlib.sha256(json_bytes({'datasets': datasets, 'coverage': coverage})).hexdigest()
         files = [file_record(stage / name) for name in
-                 [*(d['url'] for d in datasets.values()), 'LICENSE.txt', 'measurements.json', 'identities.jsonl.gz', 'geometry-roots.jsonl.gz']]
+                 [*(d['url'] for d in datasets.values()), 'LICENSE.txt', 'measurements.json', 'identities.jsonl.gz', 'geometry-roots.jsonl.gz', 'routes.jsonl.gz']]
         release = (source_info['timestamp'].replace('-', '').replace(':', '')
                    + '-' + source_info['sha256'][:12] + '-' + content_hash[:12])
         manifest = {

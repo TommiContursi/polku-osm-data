@@ -1,0 +1,86 @@
+"""Marked routes (Polku #2540): strands, what's missing, and one route over two countries."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from tools.osm_data import routes
+
+A, B, C, D, E = [245000000, 603000000], [245010000, 603000000], [245020000, 603000000], [245010000, 603010000], [245010000, 603005000]
+
+
+class RouteTests(unittest.TestCase):
+    def test_strands(self):
+        # two ways end to end are one, named by the lower and in its direction
+        self.assertEqual(routes.strands({7: [B, A], 9: [B, C]}), [('7', [tuple(C), tuple(B), tuple(A)])])
+        # a way that ends on another's middle cuts it: three strands, the cut way's second part with a name of its own
+        got = routes.strands({3: [A, B, C], 4: [D, E, B]})
+        self.assertEqual([rid for rid, _ in got], ['3', '3_1', '4'])
+        # a loop of three ways is one closed strand, and so is a loop of one way
+        ring = routes.strands({1: [A, B], 2: [B, D], 5: [D, A]})
+        self.assertEqual((len(ring), ring[0][1][0], ring[0][1][-1]), (1, tuple(A), tuple(A)))
+        self.assertEqual(len(routes.strands({1: [A, B, D, A]})), 1)
+        # a loop with a spur: the spur and the loop meet at the junction
+        self.assertEqual(sorted(len(line) for _, line in routes.strands({1: [A, B, D, A], 2: [B, C]})), [2, 4])
+
+    def build(self, relation, ways):
+        relations = {1: (routes.kinds(relation[0]), *relation)}
+        return routes.element(1, relations, ways, {})
+
+    def test_what_is_missing_or_shut_is_said(self):
+        path = {'highway': 'path'}
+        ways = {1: (path, [A, B]), 2: ({'highway': 'path', 'access': 'private'}, [B, C]), 3: ({**path, 'access': 'private', 'foot': 'yes'}, [C, D])}
+        facts, lines = self.build(({'route': 'hiking', 'name': 'R'}, [['w', 1, ''], ['w', 2, ''], ['w', 3, ''], ['w', 8, '']]), ways)
+        self.assertEqual((facts['miss'], len(lines)), (1, 1))
+        self.assertAlmostEqual(facts['shut'], routes.length([B, C]), delta=1)
+        # a side trail isn't the route; a route that isn't there yet is none
+        facts, _ = self.build(({'route': 'foot;mtb'}, [['w', 1, 'main'], ['w', 2, 'alternative']]), ways)
+        self.assertEqual((facts['kinds'], facts['m'], 'shut' in facts), (['foot', 'mtb'], round(routes.length([A, B])), False))
+        self.assertIsNone(self.build(({'route': 'hiking', 'state': 'proposed'}, [['w', 1, '']]), ways))
+
+    def test_a_route_over_a_border_is_whole(self):
+        osm = '<osm version="0.6"><node id="1" lon="24.5" lat="60.3"/><node id="2" lon="24.501" lat="60.3"/><node id="3" lon="24.501" lat="60.301"/>%s' \
+              '<relation id="5"><member type="way" ref="10" role=""/><member type="way" ref="11" role=""/><tag k="type" v="route"/><tag k="route" v="hiking"/></relation></osm>'
+        with tempfile.TemporaryDirectory() as tmp:
+            parts = []
+            for i, way in enumerate(('<way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="path"/></way>', '<way id="11"><nd ref="2"/><nd ref="3"/><tag k="highway" v="path"/></way>')):
+                source = Path(tmp) / f'{i}.osm'
+                source.write_text(osm % way)
+                parts.append(Path(tmp) / f'{i}.jsonl.gz')
+                self.assertEqual(routes.collect(lambda entity: [str(source)], parts[-1])['ways_not_here'], 1)
+            facts, lines = routes.element(5, *routes.read(parts), {})
+            self.assertNotIn('miss', facts)
+            self.assertEqual(len(lines[0][1]), 3)
+
+    def test_the_line_reads_back(self):
+        self.assertEqual(routes.polyline([(-1202000000, 385000000), (-1209500000, 407000000), (-1264530000, 432520000)]), '_p~iF~ps|U_ulLnnqC_mqNvxq`@')
+
+    def test_a_long_route_is_in_a_tile_by_the_strands_there(self):
+        far = [[240000000 + 2000000 * i, 603000000] for i in range(12)]  # (11 km each)
+        ways = {i + 1: ({}, far[i:i + 2]) for i in range(11)} | {20: ({}, [far[3], [far[3][0], 603100000]]), 21: ({}, [far[0], [far[0][0], 603100000]])}
+        long, short = (['hiking'], {'route': 'hiking', 'name': 'Long'}, [['w', w, ''] for w in (*range(1, 12), 20)]), (['hiking'], {'route': 'hiking'}, [['w', 21, '']])
+        got = routes.tiles({1: long, 2: short}, ways)
+        first, last = (json.loads(got[routes.tile_of(p)][0]) for p in (far[0], far[-1]))
+        self.assertEqual([first['part'], first['m'], last['m']], [1, first['m'], first['m']])
+        self.assertEqual([[rid for rid, *_ in r['lines']] for r in (first, last)], [['1'], ['4']])  # (the trail is cut where the spur leaves it)
+        self.assertNotIn('part', json.loads(got[routes.tile_of(far[0])][1]))
+
+    def test_the_climb_is_counted_as_the_app_does(self):
+        class Hill:  # 100 m up over the first half, and down again, with a metre's noise
+            def sample(self, lon, lat):
+                import numpy as np
+                return 100 - np.abs(lon - 24.51) * 1e4 + np.where(np.arange(len(lon)) % 2, .5, -.5)
+        up, down = routes.climbs([[[245000000, 603000000], [245200000, 603000000]]], Hill())[0]
+        self.assertTrue(90 <= up <= 101 and 90 <= down <= 101, (up, down))
+
+    def test_a_tile_on_the_border_is_covered_whole(self):
+        square = {'type': 'Polygon', 'coordinates': [[[24, 60], [25, 60], [25, 61], [24, 61], [24, 60]]]}
+        around = routes.border(square)
+        x, y = routes.tile_of([240000001, 600000001])
+        west = x / 1024 * 360 - 180
+        self.assertLessEqual(min(c[0] for c in around['coordinates'][0][0]), west)
+        self.assertEqual(len(around['coordinates']), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

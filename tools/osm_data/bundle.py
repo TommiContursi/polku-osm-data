@@ -79,7 +79,7 @@ def bundle(releases, output, *, geometry=None, terrain=None):
             if not m.get('coverage'):raise ValueError('Country clipping coverage is required')
             sources.append({'country':country,**m['source']})
             for record in m['files']:
-                if record['path'] in {'identities.jsonl.gz','geometry-roots.jsonl.gz','LICENSE.txt'}:continue
+                if record['path'] in {'identities.jsonl.gz','geometry-roots.jsonl.gz','routes.jsonl.gz','LICENSE.txt'}:continue
                 # Inputs and output live on one CI filesystem; links avoid a second archive-sized copy.
                 os.link(root/record['path'],stage/(country+'-'+record['path']))
             for name,d in m['datasets'].items():
@@ -127,6 +127,12 @@ def vector_tiles(inputs, stage, datasets, terrain):
         kinds['uptiles']=(uphill.LAYER,{},uphill.build(archives('trails'),stage,attribution=credit,terrain=terrain))
     polygons=lambda c:[c['coordinates']] if c['type']=='Polygon' else c['coordinates']
     coverage={'type':'MultiPolygon','coordinates':[p for m in ms for p in polygons(m['coverage'])]}
+    parts=[inputs[c][0]/'routes.jsonl.gz' for c in COUNTRIES]
+    if all(p.exists() for p in parts):  # (a country built before them has none)
+        from tools.osm_data import routes  # (shapely, and numpy for the climbs, only here)
+        name=stage/'routes.pmtiles'
+        found=routes.build(parts,name,ms[0]['source'],coverage,credit,ms[0]['license'],terrain)
+        datasets['routes']={**found,'url':name.name,**{k:v for k,v in file_record(name).items() if k!='path'}}
     bounds=[min(m['bounds'][0] for m in ms),min(m['bounds'][1] for m in ms),max(m['bounds'][2] for m in ms),max(m['bounds'][3] for m in ms)]
     for kind,(layer,more,(counts,_)) in kinds.items():
         for z,(name,tiles) in counts.items():
