@@ -47,9 +47,9 @@ def verify(output,release_dir=None):
     # four countries' products: seven in a release from before reedbeds (Polku #1144), eight from before the points (Polku
     # #1179), nine from before the river barriers (Polku #1617), ten from before the districts' names (Polku #1358), which a
     # rollback can restore; and Finland's NLS surface estimates when the build had a sidecar (Polku #1799); and the trail
-    # tiles, the lit ways' and the uphill grades', an archive a zoom over the four (Polku #1828, #2134)
+    # tiles, the lit ways', the uphill grades' and the land's details', an archive a zoom over the four (Polku #1828, #2134)
     expected_count = (4 * (7 + sum(k in live['datasets'] for k in ('wetlands', 'points', 'barriers', 'districts'))) +
-                      extended + ('nls' in live['datasets']) + sum(d.get('kind') in {'trailtiles','littiles','uptiles'} for d in live['datasets'].values()))
+                      extended + ('nls' in live['datasets']) + sum(d.get('kind') in {'trailtiles','littiles','uptiles','landtiles'} for d in live['datasets'].values()))
     p.require(len(reads)==expected_count and all(urls & r for r in reads.values()) and {u for u in urls if '.pmtiles' in u}<=set().union(*reads.values()),
               'Browser consumers did not verify all current release archives')
     if extended:

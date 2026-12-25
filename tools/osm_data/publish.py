@@ -152,7 +152,7 @@ def cut(directory, manifest):
             continue
         archive = dataset['url']
         print(f'Cut {archive} into cells', flush=True)
-        index, pages = cells.index(directory / archive, page=cells.TRAIL_PAGE if dataset.get('kind') in {'trailtiles', 'littiles', 'uptiles'} else None)
+        index, pages = cells.index(directory / archive, page=cells.TRAIL_PAGE if dataset.get('kind') in {'trailtiles', 'littiles', 'uptiles', 'landtiles'} else None)
         body = cells.encoded(index)
         path = archive.removesuffix('.pmtiles') + INDEX
         (directory / path).write_bytes(body)

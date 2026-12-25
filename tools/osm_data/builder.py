@@ -24,6 +24,7 @@ from pmtiles.writer import Writer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.osm_data.geometry import area_tags, inspectable, encoded as json_bytes
+from tools.osm_data import landtiles
 from tools.osm_data.districts import Districts, is_district
 
 
@@ -906,6 +907,10 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
                 for kind,ref,area,inspection,sha in db.execute('''SELECT r.type,r.id,r.area,r.inspection,i.sha256
                         FROM geometry_roots r LEFT JOIN identities i ON i.type=r.type AND i.id=r.id ORDER BY r.type,r.id'''):
                     out.write(json_bytes([kind,ref,bool(area),bool(inspection),sha])+b'\n')
+            abroad = country != 'finland'  # (Finland's map draws its survey's: landtiles.py)
+            if abroad:
+                before = time.monotonic()
+                stats['land'] = {'features': landtiles.extract(source, stage / landtiles.FILE), 'seconds': round(time.monotonic() - before, 3)}
             stats['staging_allocated_bytes'] = sum(p.stat().st_blocks*512 for p in tmp.rglob('*') if p.is_file())
             stats.update({
                 'source_nodes': handler.source_nodes, 'source_ways': handler.source_ways,
@@ -960,7 +965,7 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
             coverage = json.loads((Path(__file__).resolve().parents[2] / f'data/{country}-coverage.geojson').read_bytes())
         content_hash = hashlib.sha256(json_bytes({'datasets': datasets, 'coverage': coverage})).hexdigest()
         files = [file_record(stage / name) for name in
-                 [*(d['url'] for d in datasets.values()), 'LICENSE.txt', 'measurements.json', 'identities.jsonl.gz', 'geometry-roots.jsonl.gz']]
+                 [*(d['url'] for d in datasets.values()), 'LICENSE.txt', 'measurements.json', 'identities.jsonl.gz', 'geometry-roots.jsonl.gz', *([landtiles.FILE] if abroad else [])]]
         release = (source_info['timestamp'].replace('-', '').replace(':', '')
                    + '-' + source_info['sha256'][:12] + '-' + content_hash[:12])
         manifest = {

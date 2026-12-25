@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from tools.osm_data import builder
+from tools.osm_data import builder, landtiles
 from tools.osm_data.test_builder import OSM
 from tools.osm_data.test_trailtiles import trails_archive, way
 
@@ -42,6 +42,8 @@ class CountryTests(unittest.TestCase):
             if nls==country:zooms['nls']=12
             files['trails.pmtiles']=trails_archive()  # (the bundle makes the trail tiles from it)
             files['lit.pmtiles']=trails_archive([way(7,{'highway':'footway','lit':'yes'},[[0.09,0.10],[0.11,0.10]])])  # (and the lit tiles)
+            if country!='finland':  # (and the land's details beyond Finland)
+                files[landtiles.FILE]=gzip.compress(json.dumps(['node',i,[landtiles.feature('Point',[0.1,0.1],{'kind':'mast'},14)]]).encode())
             for name in zooms:
                 files.setdefault(name+'.pmtiles',('fixture '+name).encode())
             records=[]
@@ -77,6 +79,8 @@ class CountryTests(unittest.TestCase):
                              ('trailtiles',14,'pmtiles-mvt',m['source'],[COVERAGE['coordinates']]*4),'one tileset over the four countries')
             lit=m['datasets']['littiles-13']
             self.assertEqual((lit['kind'],lit['layer'],lit['coverage'],lit['source']),('littiles','lit',tiles['coverage'],m['source']))
+            land=m['datasets']['landtiles-14']
+            self.assertEqual((land['kind'],land['layer'],land['coverage']['coordinates']),('landtiles','land',[COVERAGE['coordinates']]*3),'none in Finland')
             self.assertFalse(any(d.get('kind')=='uptiles' for d in m['datasets'].values()),'no uphill grades without the terrain copy')
             self.assertEqual(tiles['cycleways'],all(m['datasets'][f'{c}trails'].get('cycleways') is True for c in ['','sweden-','norway-','estonia-']))
             self.assertEqual(json.loads((out/'measurements.json').read_bytes())['trailtiles']['ways'],5,'a way in two countries is drawn once')
