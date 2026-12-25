@@ -569,7 +569,8 @@ plane is made from © Kartverket's data (CC BY 4.0), in `LICENSE.txt`.
 
 ## Lake depths
 
-`lake-depths.yml`, by hand, builds Ontario's lake depth contours for Polku's map (Polku #2005) as one file of vector
-tiles, about 23 MB, and with **upload** puts it on R2 as `polku-lake-depths/ontario-<date>.pmtiles`. There's no pointer:
+`lake-depths.yml`, by hand, builds one file of vector tiles for Polku's map: Ontario's lake depth contours (Polku #2005,
+about 23 MB), or Finland's lakes in four bands of depth (Polku #1293, about 13 MB). With **upload** it goes on R2 as
+`polku-lake-depths/ontario-<date>.pmtiles` or `finland-<date>.pmtiles`. There's no pointer:
 Polku's `js/config.js` names the file and its size, so taking a new one into use, or going back, is a change there.
-Contains information licensed under the Open Government Licence – Ontario.
+Contains information licensed under the Open Government Licence – Ontario. Finland's lakes: © Syke, CC BY 4.0.
