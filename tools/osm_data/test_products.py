@@ -207,12 +207,13 @@ class ProductTests(unittest.TestCase):
 
     def test_eateries_are_a_product_of_their_own_and_an_object_is_in_one_of_the_two(self):
         node = lambda i, *tags: f'<node id="{i}" lon="{0.001 * (i - 49)}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
-        nodes = (node(50, ('amenity', 'cafe'), ('name', 'Kahvila'), ('opening_hours', 'Mo-Fr 08:00-16:00'), ('website', 'https://example.com'), ('cuisine', 'coffee_shop'))
+        nodes = (node(50, ('amenity', 'cafe'), ('name', 'Kahvila'), ('opening_hours', 'Mo-Fr 08:00-16:00'), ('website', 'https://example.com'), ('cuisine', 'coffee_shop'), ('socket:schuko', '1'))
                  + node(51, ('amenity', 'fast_food'), ('access', 'customers')) + node(52, ('amenity', 'pub'), ('seasonal', 'summer'))
                  + node(53, ('amenity', 'restaurant'), ('access', 'private')) + node(54, ('amenity', 'cafe'), ('shop', 'bakery')) + node(55, ('amenity', 'toilets')))
         way = '<way id="60"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/><tag k="building" v="yes"/><tag k="amenity" v="restaurant"/></way>'
         rel = '<relation id="201"><member type="way" ref="60" role="outer"/><tag k="type" v="multipolygon"/><tag k="amenity" v="bar"/></relation>'
-        out, manifest = self.build(OSM.replace('  <way id="10">', nodes + way + '  <way id="10">').replace('</osm>', rel + '</osm>'))
+        cut = '<relation id="202"><member type="way" ref="999" role="outer"/><tag k="type" v="multipolygon"/><tag k="amenity" v="cafe"/></relation>'
+        out, manifest = self.build(OSM.replace('  <way id="10">', nodes + way + '  <way id="10">').replace('</osm>', rel + cut + '</osm>'))
         self.assertEqual((manifest['datasets']['eateries']['zoom'], manifest['datasets']['eateries']['kinds']), (12, ['cafe', 'restaurant', 'bar']))
         self.assertFalse({'cafe', 'restaurant', 'bar'} & set(manifest['datasets']['points']['kinds']))
         els = {e['id']: e for e in self.tile(out, 'eateries', 12)}
@@ -223,6 +224,7 @@ class ProductTests(unittest.TestCase):
         inspected = {(e['type'], e['id']): e for e in self.tile(out, 'inspection', 14)}
         self.assertEqual(inspected['node', 50]['tags']['website'], 'https://example.com')
         measured = json.loads((out / 'measurements.json').read_bytes())['products']
+        self.assertEqual((measured['eateries']['incomplete_left_out'], measured['points']['incomplete_left_out']), (1, 0))  # 202, cut at the extract's edge
         self.assertEqual((measured['eateries']['kinds'], measured['points']['kinds']), ({'bar': 2, 'cafe': 1, 'restaurant': 2}, {'groceries': 1, 'toilets': 1}))
 
     def test_points_are_places_by_kind_each_one_point_with_the_tags_its_card_reads(self):
