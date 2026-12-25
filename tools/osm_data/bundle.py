@@ -132,7 +132,7 @@ def vector_tiles(inputs, stage, datasets, terrain):
         from tools.osm_data import routes  # (shapely, and numpy for the climbs, only here)
         name=stage/'routes.pmtiles'
         found=routes.build(parts,name,ms[0]['source'],coverage,credit,ms[0]['license'],terrain)
-        datasets['routes']={**found,'url':name.name,**{k:v for k,v in file_record(name).items() if k!='path'}}
+        if found:datasets['routes']={**found,'url':name.name,**{k:v for k,v in file_record(name).items() if k!='path'}}
     bounds=[min(m['bounds'][0] for m in ms),min(m['bounds'][1] for m in ms),max(m['bounds'][2] for m in ms),max(m['bounds'][3] for m in ms)]
     for kind,(layer,more,(counts,_)) in kinds.items():
         for z,(name,tiles) in counts.items():

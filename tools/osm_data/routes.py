@@ -314,9 +314,11 @@ def border(coverage):
 
 
 def build(parts, output, source, coverage, attribution, license, terrain=None):
-    """The countries' parts as one archive, and its record for the manifest but for the file's own."""
+    """The countries' parts as one archive, and its record for the manifest but for the file's own; None with no routes at all."""
     from tools.osm_data.uphill import Terrain
     found = tiles(*read(parts), terrain and Terrain(terrain))
+    if not found:
+        return None
     around = border(coverage)
     points = [c for p in around['coordinates'] for c in p[0]]
     bounds = [f(c[i] for c in points) for f, i in ((min, 0), (min, 1), (max, 0), (max, 1))]
