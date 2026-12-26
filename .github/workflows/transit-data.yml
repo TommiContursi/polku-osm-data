@@ -63,6 +63,7 @@ jobs:
           print('\n### The comparison\n\n```\n' + pathlib.Path('check.txt').read_text()[-60_000:] + '```')
           EOF
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: ${{ !cancelled() }} # one with differences too, to look at: only a build that passes is published
         with:
           name: transit-release
           path: transit/release/
