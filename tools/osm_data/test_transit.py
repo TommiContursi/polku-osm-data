@@ -218,6 +218,20 @@ class Joining(Case):
         transit.write_cells(folder, head, (publishers, stops, trips), transit_pack.Cells(transit.CUT))
         self.assertRegex(self.differences()[0], 'fewer')
 
+    def test_a_coach_that_runs_beside_a_local_bus_isnt_it(self):
+        # the same operator's, without a line's name: at the same minute at three stops, and a minute or more apart at the others
+        far = {'Z': ('Kaukana', '', '', LAT - .3, LON)}
+        for n in range(8):
+            far[f'S{n}'] = (f'Pysäkki {n}', '', '', LAT + .004 * n, LON)
+        local = [(f'S{n}', f'7:{20 + 2 * n}') for n in range(8)]
+        coach = [('Z', '6:50'), *((f'S{n}', f'7:{20 + 2 * n + max(0, 4 - n)}') for n in range(8))]
+        self.packages([('', 0, '1111111', 'Asema', local)], stops=STOPS | far)
+        package(self.work / 'packages/Country.zip', [('', 0, '1111111', 'Keskusta', coach), ('', 0, '1111111', 'Asema', local)], stops=STOPS | far)
+        self.build()
+        for n in range(4):
+            self.assertEqual([at for at, *_ in self.board(f'Pysäkki {n}')], [f'7:{20 + 2 * n}', f'7:{24 + n}'])
+        self.assertEqual(self.differences(), [])
+
     def test_a_coach_with_one_departure_here_and_a_town_lines_number(self):
         self.packages(self.TOWN)
         package(self.work / 'packages/Country.zip', [('5', 0, '1111111', 'Kaukana', [('A', '7:02'), ('K', '7:30')])], agencies=('Kaukoliikenne Oy',), stops=STOPS | {'K': ('Kaukana', '', '', LAT + .5, LON)})

@@ -390,9 +390,9 @@ class Joined:
         likely = []
         for trip, stops in found.items():
             its_stops, its_minutes, _ = self.whole[trip]
-            off = sum(abs(its_minutes[i] - ms[j]) for j, (_, i) in stops.items()) / len(stops)
+            off = lambda: sum(abs(its_minutes[i] - ms[j]) for j, (_, i) in stops.items()) / len(stops)
             # (a trip with one or two departures here says little of itself: then at the same minute)
-            if len(stops) < min(3, len(ss)) or 2 * len(stops) < max(stops) - min(stops) + 1 or len(stops) < 3 and off:
+            if len(stops) < min(3, len(ss)) or 2 * len(stops) < max(stops) - min(stops) + 1 or len(stops) < 3 and off():
                 continue
             if len(stops) < len(ss):  # the same trip, so the same departure where its other timetable is some minutes off
                 times = defaultdict(list)
@@ -405,7 +405,7 @@ class Joined:
                         if apart_by <= DRIFT and dx * x + dy * y > 0:
                             stops[j] = g, i
                             break
-            likely.append((off, trip, stops))
+            likely.append((off(), trip, stops))
         return likely
 
     def missing(self, trips, around, votes):
@@ -413,9 +413,9 @@ class Joined:
         and an earlier departure is only one of the later package's a day: the bus right after it is another bus."""
         left, claims = [[runs] * len(ss) for ss, _, runs, _, _ in trips], []
         for n, (ss, ms, runs, line, agency) in enumerate(trips if around else ()):
-            claims += ((off, ms[0], self.whole[trip][1][0], n, trip, stops) for off, trip, stops in self.alike(ss, line, agency, ms, runs, around))
+            claims += ((off, -len(stops), ms[0], self.whole[trip][1][0], n, trip, stops) for off, trip, stops in self.alike(ss, line, agency, ms, runs, around))
         used = defaultdict(dict)  # {a call of an earlier trip: {the minute it is in the later package: days}}
-        for _, _, _, n, trip, stops in sorted(claims, key=lambda claim: claim[:5]):
+        for *_, n, trip, stops in sorted(claims, key=lambda claim: claim[:6]):
             ss, ms, runs, _, _ = trips[n]
             for j, (g, i) in stops.items():
                 mine, days = used[trip, i], left[n][j] & self.whole[trip][2]
