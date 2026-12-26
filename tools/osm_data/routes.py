@@ -4,6 +4,7 @@ who looks after it, its grades, its climb and what's missing of it. One over LON
 archive."""
 
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 import gzip
 import json
@@ -201,20 +202,22 @@ def element(ref, relations, ways, above):
     lines = sorted(one_each(strands({w: pts for w, (_, pts) in here.items()}), dict(main)), key=first)
     far = sum(length(line) for _, line in lines)
     drawn = {frozenset(p) for _, line in lines for p in zip(line, line[1:])}  # (not the other way of a stretch that's one-way each way)
-    walked = {w: here[w][0] for w in here if frozenset(map(tuple, here[w][1][:2])) in drawn}
+    walked = {w: sum(metres(p, q) for p, q in zip(pts, pts[1:]) if frozenset((tuple(p), tuple(q))) in drawn) for w, (_, pts) in here.items()}
+    along = lambda test: round(sum(m for w, m in walked.items() if test(here[w][0])))
     sac, mtb = Counter(), Counter()
-    for w, t in walked.items():
+    for w, m in walked.items():
+        t = here[w][0]
         if t.get('sac_scale') in SAC:
-            sac[SAC.index(t['sac_scale']) + 1] += lens[w]
+            sac[SAC.index(t['sac_scale']) + 1] += m
         if t.get('mtb:scale', '')[:1] in {*'0123456'}:
-            mtb[int(t['mtb:scale'][0])] += lens[w]
+            mtb[int(t['mtb:scale'][0])] += m
     facts = {'name': tags.get('name'), 'names': {k[5:]: v for k, v in tags.items() if k.startswith('name:') and v != tags.get('name')},
              'ref': tags.get('ref'), 'net': tags.get('network'), 'sign': tags.get('osmc:symbol'), 'colour': tags.get('colour'),
              'by': tags.get('operator'), 'from': tags.get('from'), 'to': tags.get('to'), 'web': tags.get('website'),
              'of': [n for n in dict.fromkeys(above.get(ref, ())) if n != tags.get('name')],
-             'miss': len({w for w in order if w not in here}) + lost, 'shut': round(sum(lens[w] for w, t in walked.items() if shut(t, kind[0]))),
-             'boat': round(sum(lens[w] for w, t in walked.items() if t.get('route') == 'ferry')),
-             'sac': {k: round(v) for k, v in sorted(sac.items())}, 'mtb': {k: round(v) for k, v in sorted(mtb.items())}}
+             'miss': len({w for w in order if w not in here}) + lost, 'shut': along(lambda t: shut(t, kind[0])),
+             'boat': along(lambda t: t.get('route') == 'ferry'),
+             'sac': {k: round(v) for k, v in sorted(sac.items()) if v}, 'mtb': {k: round(v) for k, v in sorted(mtb.items()) if v}}
     return {'type': 'route', 'id': ref, 'kinds': kind, 'm': round(far), **{k: v for k, v in facts.items() if v}}, lines
 
 
@@ -269,19 +272,22 @@ def _batch(pointer, routes):
 
 def climbed(pointer, routes, size=20):
     """climbs() of each route's lines in turn, worked out by several processes: the terrain is read over the network."""
-    with get_context('spawn').Pool(2 * os.cpu_count()) as pool:
-        for part in pool.imap(partial(_batch, pointer), (routes[i:i + size] for i in range(0, len(routes), size))):
+    with ProcessPoolExecutor(2 * os.cpu_count(), mp_context=get_context('spawn')) as pool:  # (one that's killed is an error, not a wait for ever)
+        for part in pool.map(partial(_batch, pointer), (routes[i:i + size] for i in range(0, len(routes), size))):
             yield from part
 
 
 def one_stage(relations):
     """A trail of one stage is that stage (element()), which has the trail's name and the rest where it has none itself."""
-    for _, tags, own in relations.values():
-        if len(own) == 1 and own[0][0] == 'r' and own[0][1] in relations:
-            of = relations[own[0][1]][1]
-            for k in TAGS:
-                if k in tags and k not in of and not (k.startswith('name:') and 'name' in of) and k not in ('from', 'to', 'state'):
-                    of[k] = tags[k]
+    more = True
+    while more:  # (a trail's one stage may be a trail of one stage too)
+        more = False
+        for kind, tags, own in relations.values():
+            stage = relations.get(own[0][1]) if len(own) == 1 and own[0][0] == 'r' else None
+            if stage and tags.get('state') not in GONE and set(kind) & set(stage[0]):
+                new = {k: tags[k] for k in TAGS if k in tags and k not in stage[1] and k not in ('from', 'to', 'state') and not (k.startswith('name:') and 'name' in stage[1])}
+                stage[1].update(new)
+                more = more or bool(new)
 
 
 def tiles(relations, ways, terrain=None, where=None):

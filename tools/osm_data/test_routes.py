@@ -58,9 +58,14 @@ class RouteTests(unittest.TestCase):
         relations = {1: (['hiking'], {'route': 'hiking'}, [['w', 1, ''], ['r', 77, '']])}
         self.assertEqual(routes.element(1, relations, {1: ({}, [A, B])}, {})[0]['miss'], 1)
         # a trail whose one stage is here is there once, as the stage, with the name it lacks
-        relations = {1: (['hiking'], {'route': 'hiking', 'name': 'Etapp 15', 'ref': '15', 'from': 'X'}, [['r', 2, '']]), 2: (['hiking'], {'route': 'hiking', 'ref': 'B'}, [['w', 1, '']])}
-        (one,), = routes.tiles(relations, {1: ({}, [A, B])}).values()
-        self.assertEqual({k: v for k, v in json.loads(one).items() if k in ('id', 'name', 'ref', 'from', 'of')}, {'id': 2, 'name': 'Etapp 15', 'ref': 'B'})
+        def stage(top, middle=2, **more):
+            relations = {middle: (['hiking'], {'route': 'hiking'}, [['r', 3, '']]), 3: (['hiking'], {'route': 'hiking', 'ref': 'B'}, [['w', 1, '']]),
+                         top: (['hiking'], {'route': 'hiking', 'name': 'Etapp 15', 'name:en': 'Stage 15', 'ref': '15', 'from': 'X', **more}, [['r', middle, '']])}
+            (one,), = routes.tiles(relations, {1: ({}, [A, B])}).values()
+            return {k: v for k, v in json.loads(one).items() if k in ('id', 'name', 'names', 'ref', 'from')}
+        for top in (1, 9):  # (in whatever order they're read)
+            self.assertEqual(stage(top), {'id': 3, 'name': 'Etapp 15', 'names': {'en': 'Stage 15'}, 'ref': 'B'})
+        self.assertEqual(stage(1, state='proposed'), {'id': 3, 'ref': 'B'})  # (a trail that isn't there names nothing)
         relations = {1: (['hiking'], {'route': 'hiking'}, [['r', 2, '']]), 2: (['hiking'], {'route': 'hiking'}, [['w', 1, '']])}
         self.assertEqual([routes.element(i, relations, {1: ({}, [A, B])}, {}) is None for i in (1, 2)], [True, False])
 
@@ -76,6 +81,15 @@ class RouteTests(unittest.TestCase):
         facts, _ = self.build(({'route': 'hiking'}, [['w', 1, ''], ['w', 2, '']]), {1: ({'abandoned:highway': 'path'}, [A, B]), 2: ({'highway': 'path', 'mtb:scale': '²', 'removed:highway': 'track'}, [B, C])})
         self.assertAlmostEqual(facts['shut'], routes.length([A, B]), delta=1)
         self.assertNotIn('mtb', facts)
+
+    def test_only_the_walked_part_of_a_way_counts(self):
+        # way 2 goes beside the way back at first, then on alone: that's closed
+        near, on = [245010000, 603000300], [245100000, 603000000]
+        ways = {1: ({}, [A, B]), 2: ({'access': 'private'}, [B, C, on]), 3: ({}, [C, [245015000, 603000400], near, B])}
+        facts, lines = self.build(({'route': 'hiking'}, [['w', 1, ''], ['w', 2, 'forward'], ['w', 3, 'forward']]), ways)
+        drawn = sum(routes.length(line) for rid, line in lines if rid.startswith('2'))
+        self.assertAlmostEqual(facts['shut'], drawn, delta=1)
+        self.assertGreater(drawn, 400)
 
     def test_a_route_over_a_border_is_whole(self):
         osm = '<osm version="0.6"><node id="1" lon="24.5" lat="60.3"/><node id="2" lon="24.501" lat="60.3"/><node id="3" lon="24.501" lat="60.301"/>%s' \
