@@ -112,6 +112,13 @@ class Building(Case):
         self.assertEqual((report['stops'], report['stops_with_departures']), (5, 4))
         self.assertEqual(self.differences(), [])
 
+    def test_an_operator_that_starts_after_the_counted_days_is_there(self):
+        self.packages([('5', 0, '1111100', 'Ranta', run(7, 'A', 'B', 'C')), ('9', 1, '0000000', 'Ranta', run(8, 'A', 'B', 'C'))], [],
+                      agencies=('Linja Oy', 'Kesälinja Oy'), dates=['s1,20270601,1'])
+        self.build()
+        self.assertEqual(self.board('Tori', date(2027, 6, 1)), [('8:00', '9', 'Ranta')])
+        self.assertEqual(self.differences(), [])
+
     def test_days_added_and_taken_away(self):
         self.packages([('5', 0, '1111100', 'Ranta', run(7, 'A', 'B', 'C'))], [], dates=['s0,20270113,2', 's0,20270117,1'])
         self.build()

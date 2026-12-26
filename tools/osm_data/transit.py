@@ -213,6 +213,7 @@ def departures(trips, base):
         folded[t[5], t[7]] += len(t[0])
     counts = defaultdict(lambda: [0] * (COUNTED + 7))
     for (agency, runs), n in folded.items():
+        counts[agency]  # one that starts after the counted days is there too, with none in them
         for day in range(COUNTED + 7):
             if runs >> day & 1:
                 counts[agency][day] += n
