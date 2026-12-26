@@ -9,10 +9,10 @@ from pathlib import Path
 import tempfile
 import time
 
-from tools.osm_data.builder import COUNTRIES, PRODUCT_ZOOMS, LICENSE_TEXT, nls_license, file_record, json_bytes, identity_rows, source_kind
+from tools.osm_data.builder import COUNTRIES, PRODUCT_ZOOMS, LICENSE_TEXT, nls_license, beside, file_record, json_bytes, identity_rows, source_kind
 from tools.osm_data.publish import local_release, validate
 from tools.osm_data.geometry_source import load_inputs, input_receipt
-from tools.osm_data import littiles, trailtiles
+from tools.osm_data import landtiles, littiles, trailtiles
 from pmtiles.reader import Reader, MmapSource
 from pmtiles.tile import Compression, TileType
 
@@ -79,7 +79,7 @@ def bundle(releases, output, *, geometry=None, terrain=None):
             if not m.get('coverage'):raise ValueError('Country clipping coverage is required')
             sources.append({'country':country,**m['source']})
             for record in m['files']:
-                if record['path'] in {'identities.jsonl.gz','geometry-roots.jsonl.gz','LICENSE.txt'}:continue
+                if record['path'] in {'identities.jsonl.gz','geometry-roots.jsonl.gz','LICENSE.txt',landtiles.FILE}:continue
                 # Inputs and output live on one CI filesystem; links avoid a second archive-sized copy.
                 os.link(root/record['path'],stage/(country+'-'+record['path']))
             for name,d in m['datasets'].items():
@@ -113,26 +113,31 @@ def bundle(releases, output, *, geometry=None, terrain=None):
 
 
 def vector_tiles(inputs, stage, datasets, terrain):
-    """The four countries' trail ways, lit ways and, with the terrain copy, uphill grades as vector tiles,
-    `trailtiles-<z>`, `littiles-<z>` and `uptiles-<z>` beside their products: over the union of the countries' coverage,
-    from the same epoch. The builds' measurements, by kind."""
+    """The four countries' trail ways, lit ways and, with the terrain copy, uphill grades as vector tiles, and the land's
+    details beyond Finland: `trailtiles-<z>`, `littiles-<z>`, `uptiles-<z>` and `landtiles-<z>` beside their products:
+    over the union of those countries' coverage, from the same epoch. The builds' measurements, by kind."""
     ms=[inputs[c][1] for c in COUNTRIES]
     credit=ms[0]['attribution']
     archives=lambda product:[inputs[c][0]/m['datasets'][product]['url'] for c,m in zip(COUNTRIES,ms)]
     cycleways=[m['datasets']['trails'].get('cycleways') is True for m in ms]
+    abroad=[c for c in COUNTRIES if c!='finland']  # (Finland's map draws its survey's: landtiles.py)
     kinds={'trailtiles':(trailtiles.LAYER,{'cycleways':all(cycleways)},trailtiles.build(list(zip(archives('trails'),cycleways)),stage,attribution=credit)),
            'littiles':(littiles.LAYER,{},littiles.build(archives('lit'),stage,attribution=credit))}
+    land=[path for c in abroad if (path:=inputs[c][0]/landtiles.FILE).exists()]
+    if len(land)==len(abroad):  # (none where a country's build left them out, or is from before 2026-12-26)
+        made=beside('land details',stage,'landtiles-*',lambda:landtiles.build(land,stage,attribution=credit))
+        if made:kinds['landtiles']=(landtiles.LAYER,{},made)
     if terrain:
         from tools.osm_data import uphill  # (numpy and rasterio are needed only here)
         kinds['uptiles']=(uphill.LAYER,{},uphill.build(archives('trails'),stage,attribution=credit,terrain=terrain))
     polygons=lambda c:[c['coordinates']] if c['type']=='Polygon' else c['coordinates']
-    coverage={'type':'MultiPolygon','coordinates':[p for m in ms for p in polygons(m['coverage'])]}
+    covers=lambda countries:{'type':'MultiPolygon','coordinates':[p for c in countries for p in polygons(inputs[c][1]['coverage'])]}
     bounds=[min(m['bounds'][0] for m in ms),min(m['bounds'][1] for m in ms),max(m['bounds'][2] for m in ms),max(m['bounds'][3] for m in ms)]
     for kind,(layer,more,(counts,_)) in kinds.items():
         for z,(name,tiles) in counts.items():
             record=file_record(stage/name)
             datasets[name.removesuffix('.pmtiles')]={'url':name,'bytes':record['bytes'],'sha256':record['sha256'],'format':'pmtiles-mvt',
-                'schema':1,'zoom':z,'tiles':tiles,'kind':kind,'layer':layer,'coverage':coverage,**more,'bounds':bounds,'source':ms[0]['source']}
+                'schema':1,'zoom':z,'tiles':tiles,'kind':kind,'layer':layer,'coverage':covers(abroad if kind=='landtiles' else COUNTRIES),**more,'bounds':bounds,'source':ms[0]['source']}
     return {kind:measured for kind,(_,_,(_,measured)) in kinds.items()}
 
 

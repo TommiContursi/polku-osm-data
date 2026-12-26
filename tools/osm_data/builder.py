@@ -24,6 +24,7 @@ from pmtiles.writer import Writer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.osm_data.geometry import area_tags, inspectable, encoded as json_bytes
+from tools.osm_data import landtiles
 from tools.osm_data.districts import Districts, is_district
 
 
@@ -865,6 +866,17 @@ def read_nls(path):
         return {}, None
 
 
+def beside(what, stage, files, make):
+    """make()'s answer, or None with a warning and its files gone where it fails: a product no other needs never costs the
+    week's release."""
+    try:
+        return make()
+    except Exception as error:
+        print(f'::warning::No {what} in this build: {type(error).__name__}: {error}', flush=True)
+        for path in stage.glob(files):
+            path.unlink()
+
+
 def build_dataset(source, output, source_info, *, full_country=False, started=None, country='finland', coverage=None,
                   nls_surface=None):
     """Build and atomically expose a fresh directory; fixture builds omit country gates."""
@@ -925,6 +937,10 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
                 for kind,ref,area,inspection,sha in db.execute('''SELECT r.type,r.id,r.area,r.inspection,i.sha256
                         FROM geometry_roots r LEFT JOIN identities i ON i.type=r.type AND i.id=r.id ORDER BY r.type,r.id'''):
                     out.write(json_bytes([kind,ref,bool(area),bool(inspection),sha])+b'\n')
+            if country != 'finland':  # (Finland's map draws its survey's: landtiles.py)
+                before = time.monotonic()
+                stats['land'] = {'features': beside('land details', stage, landtiles.FILE, lambda: landtiles.extract(source, stage / landtiles.FILE)),
+                                 'seconds': round(time.monotonic() - before, 3)}
             stats['staging_allocated_bytes'] = sum(p.stat().st_blocks*512 for p in tmp.rglob('*') if p.is_file())
             stats.update({
                 'source_nodes': handler.source_nodes, 'source_ways': handler.source_ways,
@@ -979,7 +995,8 @@ def build_dataset(source, output, source_info, *, full_country=False, started=No
             coverage = json.loads((Path(__file__).resolve().parents[2] / f'data/{country}-coverage.geojson').read_bytes())
         content_hash = hashlib.sha256(json_bytes({'datasets': datasets, 'coverage': coverage})).hexdigest()
         files = [file_record(stage / name) for name in
-                 [*(d['url'] for d in datasets.values()), 'LICENSE.txt', 'measurements.json', 'identities.jsonl.gz', 'geometry-roots.jsonl.gz']]
+                 [*(d['url'] for d in datasets.values()), 'LICENSE.txt', 'measurements.json', 'identities.jsonl.gz', 'geometry-roots.jsonl.gz',
+                  *(name for name in (landtiles.FILE,) if (stage / name).exists())]]
         release = (source_info['timestamp'].replace('-', '').replace(':', '')
                    + '-' + source_info['sha256'][:12] + '-' + content_hash[:12])
         manifest = {
