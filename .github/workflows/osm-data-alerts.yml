@@ -2,7 +2,7 @@ name: Polku OSM alerts
 
 on:
   workflow_run:
-    workflows: [Polku OSM data, Polku routing data, Polku turn files]
+    workflows: [Polku OSM data, Polku routing data, Polku turn files, Polku timetables]
     types: [completed]
     branches: [main]
   workflow_dispatch:

@@ -335,12 +335,40 @@ label `turns-build` it builds Finland and uploads nothing.
 [`tools/turns_engine`](../tools/turns_engine) comes compiled from Polku, with the route styles, their profiles, the region and
 the test routes: don't change it here. The manifest is in [tools/osm_data/README.md](../tools/osm_data/README.md#turn-files).
 
+## Timetables
+
+`transit-data.yml` makes Finland's bus and tram timetables every day at 06:13 UTC and keeps them on R2 in
+`polku-transit/` (R2 only).
+
+- **build**: downloads the publishers' packages (one at a time from each host, three tries, 15 minutes at most), reads and
+  joins them, packs them, and compares every departure with the packages (`transit_check.py`). A publisher with a difference
+  keeps its last timetable, and the release is built and compared again; one difference then stops it. So does
+  a release where over 0.5 % of the departures are there from two packages: then the joining is at fault, not a publisher.
+  The run's summary has the numbers. On 2026-12-26: 67,495 stops with departures, 168.5 million departures (0.22 % of them
+  from two packages), 1.1 MB for the country.
+- **publish**: uploads the release, reads each file back whole, and makes it live. The seven newest releases stay.
+
+**A publisher whose package doesn't come or can't be read** keeps its last timetable, with its date, and so does an
+agency left with under half of the departures it had for the next two weeks; that one is believed after seven days. A line
+that another agency of the same package has now isn't kept: a new name, or a new operator. A package with no departures at
+all is never believed. Once a timetable is over three days old, or a source has none, the run fails after publishing, and
+opens a `watch` issue. The first build ever needs every package.
+
+**Back to an earlier release:** run the workflow with its name in **live**, such as `20270113T061500Z`:
+
+```sh
+gh workflow run transit-data.yml -f live=20270113T061500Z
+```
+
+The next day's build goes on from there. On a pull request the whole country is built and compared, and nothing uploaded.
+The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#timetables).
+
 ## Licensing
 
 Each release carries OSM's attribution and the ODbL link in `LICENSE.txt`, the manifest and
 the archives' metadata. Geofabrik is recorded as the extract provider. The routing manifest carries OSM's
 attribution, BRouter's, Sonny's (CC BY 4.0, https://sonny.4lima.de) and CIAT's citation for SRTM south of 60°N;
-the turn files' manifest carries the same. The `nls` product carries NLS's credit and CC BY 4.0 (NLS surface, below).
+the turn files' manifest carries the same. The timetables name each package's publisher and its operators in their pages. The `nls` product carries NLS's credit and CC BY 4.0 (NLS surface, below).
 
 ## NLS background map
 
