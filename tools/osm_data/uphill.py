@@ -50,7 +50,7 @@ class Terrain:
                 with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
                     return response.read()
             except (OSError, http.client.HTTPException) as error:  # (URLError and timeouts are OSErrors)
-                if wait is None or getattr(error, 'code', 500) < 500:
+                if wait is None or getattr(error, 'code', 500) < 500 and error.code != 429:  # (429: asked too often, so later)
                     raise
                 time.sleep(wait)
 

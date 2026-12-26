@@ -6,6 +6,8 @@ import random
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+import urllib.error
 
 import numpy as np
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
@@ -119,6 +121,16 @@ class UphillTests(unittest.TestCase):
     def test_the_band_carries_the_trails_width(self):
         self.assertEqual(self.pieces({'highway': 'path', 'width': '0.4'}, 0.1)[0]['wf'], 0.62)
         self.assertNotIn('wf', self.pieces({'highway': 'path'}, 0.1)[0])
+
+    def test_the_terrain_is_asked_again_when_it_is_asked_too_often_but_not_for_what_it_lacks(self):
+        fails = lambda code: urllib.error.HTTPError('u', code, '', {}, None)
+        for answers, waits in (([fails(429), fails(503), io.BytesIO(b'x')], [5, 20]), ([fails(429)] * 5, [5, 20, 60, 180]), ([fails(404)], [])):
+            with patch.object(uphill.urllib.request, 'urlopen', side_effect=answers), patch.object(uphill.time, 'sleep') as slept:
+                if isinstance(answers[-1], io.BytesIO):
+                    self.assertEqual(uphill.Terrain.get('https://x'), b'x')
+                else:
+                    self.assertRaises(urllib.error.HTTPError, uphill.Terrain.get, 'https://x')
+            self.assertEqual([c.args[0] for c in slept.call_args_list], waits)
 
     def test_from_the_terrain_copy_to_tiles(self):
         # 0.0879 degrees a tile, 19.1 m a pixel: 2 m a pixel is 10.5 %, on a path one step up for loose ground

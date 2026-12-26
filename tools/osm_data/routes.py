@@ -255,9 +255,26 @@ def climbs(lines, terrain):
     return out
 
 
-def tile_of(point, zoom=ZOOM):
+def on_grid(point):
+    """A point in tiles from the grid's corner."""
     lon, lat = point[0] / 1e7, math.radians(point[1] / 1e7)
-    return math.floor((lon + 180) / 360 * 2 ** zoom), math.floor((1 - math.asinh(math.tan(lat)) / math.pi) / 2 * 2 ** zoom)
+    return (lon + 180) / 360 * 2 ** ZOOM, (1 - math.asinh(math.tan(lat)) / math.pi) / 2 * 2 ** ZOOM
+
+
+def tile_of(point):
+    return tuple(map(math.floor, on_grid(point)))
+
+
+def tiles_of(line):
+    """Every tile the line passes: a long straight leg crosses some it has no point in."""
+    at = [on_grid(p) for p in line]
+    out = {(math.floor(x), math.floor(y)) for x, y in at}
+    for p, q in zip(at, at[1:]):
+        # (how far along the leg it crosses each of the grid's lines; between two of them it's in one tile)
+        cuts = sorted([0, 1, *((v - a) / (b - a) for a, b in zip(p, q) for v in range(math.floor(min(a, b)) + 1, math.floor(max(a, b)) + 1))])
+        if len(cuts) > 3:
+            out |= {tuple(math.floor(a + (b - a) * (s + t) / 2) for a, b in zip(p, q)) for s, t in zip(cuts, cuts[1:])}
+    return out
 
 
 _terrain = None
@@ -275,6 +292,17 @@ def climbed(pointer, routes, size=20):
     with ProcessPoolExecutor(2 * os.cpu_count(), mp_context=get_context('spawn')) as pool:  # (one that's killed is an error, not a wait for ever)
         for part in pool.map(partial(_batch, pointer), (routes[i:i + size] for i in range(0, len(routes), size))):
             yield from part
+
+
+def climbs_of(terrain, routes):
+    """climbed()'s, up to where the terrain stops answering: a route without its climb is better than a week without routes."""
+    out = []
+    try:
+        for ups in climbed(terrain, routes) if terrain and routes else ():
+            out.append(ups)
+    except Exception as error:
+        print(f'::warning::{len(routes) - len(out)} of {len(routes)} marked routes have no climb: {error!r}', flush=True)
+    return out + [[None] * len(lines) for lines in routes[len(out):]]
 
 
 def one_stage(relations):
@@ -308,15 +336,14 @@ def tiles(relations, ways, terrain=None, where=None):
         if not got:
             continue
         facts, lines = got
-        by_line = [{tile_of(p) for p in line} for _, line in lines]
+        by_line = [tiles_of(line) for _, line in lines]
         passes = set().union(*by_line)
         if where and not any(where(t) for t in passes):
             continue
         found.append((ref, facts, lines, by_line, passes))
-    high = [[line for _, line in lines] for _, facts, lines, _, _ in found if facts['kinds'][0] != 'canoe'] if terrain else []
-    ups_of = climbed(terrain, high) if high else iter(())
+    ups_of = iter(climbs_of(terrain, [[line for _, line in lines] for _, facts, lines, _, _ in found if facts['kinds'][0] != 'canoe']))
     for ref, facts, lines, by_line, passes in found:
-        ups = next(ups_of) if terrain and facts['kinds'][0] != 'canoe' else [None] * len(lines)
+        ups = next(ups_of) if facts['kinds'][0] != 'canoe' else [None] * len(lines)
         packed = [[rid, polyline(simplified(line, TOLERANCE)), *(up or ())] for (rid, line), up in zip(lines, ups)]
         whole = facts['m'] <= LONG and encoded({**facts, 'lines': packed})
         at = [v for t in sorted(passes) for v in t]

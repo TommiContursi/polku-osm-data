@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.osm_data import routes
 
@@ -118,6 +119,26 @@ class RouteTests(unittest.TestCase):
         self.assertEqual((first['at'], len(first['at'])), (last['at'], 2 * len({routes.tile_of(p) for p in far})))
         self.assertEqual([[rid for rid, *_ in r['lines']] for r in (first, last)], [['1'], ['4']])  # (the trail is cut where the spur leaves it)
         self.assertNotIn('part', json.loads(got[routes.tile_of(far[0])][1]))
+
+    def test_a_long_straight_leg_is_in_the_tiles_it_crosses(self):
+        a, b = [[round(v * 1e7) for v in p] for p in ((24.0, 60.3), (25.5, 60.3))]
+        x, y = routes.tile_of(a)
+        self.assertEqual(routes.tiles_of([a, b]), {(i, y) for i in range(x, routes.tile_of(b)[0] + 1)})
+        self.assertEqual(len(routes.tiles_of([a, b])), 5)
+        # over a corner it's in the tile between the two, whichever way it's drawn, and one within a tile is in that alone
+        p, q = [246000000, 604800000], [246400000, 604000000]
+        self.assertEqual((len(routes.tiles_of([p, q])), routes.tiles_of([p, q])), (3, routes.tiles_of([q, p])))
+        self.assertEqual(routes.tiles_of([A, B]), {routes.tile_of(A)})
+
+    def test_terrain_that_stops_answering_costs_the_climbs_only(self):
+        def some(terrain, listed):
+            yield [[5, 6]]
+            raise OSError('HTTP Error 429')
+        relations = {i: (['hiking'], {'route': 'hiking'}, [['w', i, '']]) for i in (1, 2, 3)}
+        with patch.object(routes, 'climbed', some), patch('builtins.print') as said:
+            (got,) = routes.tiles(relations, {1: ({}, [A, B]), 2: ({}, [B, C]), 3: ({}, [C, D])}, 'terrain').values()
+        self.assertEqual([len(json.loads(e)['lines'][0]) for e in got], [4, 2, 2])
+        self.assertIn('2 of 3 marked routes have no climb', said.call_args[0][0])
 
     def test_the_climb_is_counted_as_the_app_does(self):
         class Hill:  # 100 m up over the first half, and down again, with a metre's noise
