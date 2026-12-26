@@ -39,6 +39,7 @@ def verify(output,release_dir=None):
     # a tile its cells don't hold (Polku #1932)
     reads={}
     for name,dataset in live['datasets'].items():
+        if name=='routes':continue  # (Polku reads them only when its list of marked routes is opened: Polku #2540)
         reads[name]={base+'/'+dataset['url']}
         if dataset.get('format')==p.CELLS:
             body=p.get(base+'/'+dataset['url'],immutable=True)

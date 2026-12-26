@@ -165,6 +165,18 @@ cycleway.
 `measurements.json` has the build's ways, times and tile sizes under `trailtiles`. `health.py` needs each zoom read by
 Polku's browser check.
 
+## Marked routes
+
+`routes.py` (Polku #2540). Each country's build keeps its route relations (hiking, foot, running, fitness_trail, bicycle,
+mtb, canoe) with their ways' lines as `routes.jsonl.gz`, and the bundle joins them, so a route across a border is whole.
+
+- `routes.pmtiles`, z10: gzipped JSON of `{type: 'route', id, kinds, m, …, lines}`. A route is whole in every tile it
+  passes. One over 100 km has `part: 1`, only the strands that pass the tile, and `at`: `[x, y, …]` of all its tiles.
+- `lines`: `[lowest way ID, polyline (1e-5), metres up, metres down]`, one a strand of ways joined end to end. No up and
+  down where the terrain copy has none.
+- `miss`: members the extracts don't have. `shut`: metres that are closed, private or gone. `boat`: metres by ferry. `of`: the routes it's part of.
+- Its `coverage` is whole tiles: a tile on a border has what the four countries know there. No tile beyond them, not in `at` either: a strand that is all out there comes with each of its route's tiles.
+
 ## Lit tiles and uphill tiles
 
 The bundle makes two more sets beside the trail tiles, each from an archive the countries already have.
