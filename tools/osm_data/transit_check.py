@@ -24,6 +24,7 @@ EPOCH = datetime.date(1970, 1, 1)
 NEAR = 150  # m: a departure an earlier package has may be at its own place for the stop
 CLOSE, FAR = 2, 10  # minutes between two packages' times for one departure; the ones over CLOSE are counted
 FAR_SHARE = 0.005  # of a package's departures may be FAR
+TWICE_SHARE = 0.005  # of the release may be there from two packages: 0.2 % is, second buses among them
 SHARE = 120 * 1024**2  # bytes of a package compared by one process
 SHOWN = 20  # differences written out
 
@@ -250,6 +251,21 @@ def index(release):
     for (*who, stop, minute, pickup, sign), days in exact.items():
         own[*who, minute, pickup, sign].append((stop[3:], days))
     return exact, own, by_line, squares, [(days, len(calls), publishers[publisher][0]) for publisher, _, _, days, calls in trips]
+
+
+def twice(by_line, trips, publishers):
+    """How many departures have another of their line within CLOSE minutes at the same place, from another package."""
+    count, source = 0, [publishers[publisher][0] for publisher, *_ in trips]
+    for (_, line), entries in by_line.items():
+        if not line or line[0] == '@':
+            continue
+        for n, (minute, number, _) in enumerate(entries):
+            for later, other, _ in entries[n + 1:]:
+                if later > minute + CLOSE:
+                    break
+                if source[number] != source[other]:
+                    count += (trips[number][3] & trips[other][3]).bit_count()
+    return count
 
 
 def compare(job):
@@ -506,6 +522,9 @@ def check(folder, packages, cut, last=None, today=None, slot=9600, margin=60, do
         wrong += compare_kept(release, last, kept, base, first) if last else ['publishers kept, and no release before this one']
     differences, taps = compare_cells(folder, release, cut, slot, margin)
     wrong += differences
+    again, whole = twice(HAVE[2], trips, publishers), sum(len(calls) * days.bit_count() for *_, days, calls in trips)
+    if again > TWICE_SHARE * whole:
+        wrong.append(f'{again} of {whole} departures are there from two packages')
     if len({stop for *_, calls in trips for stop, *_ in calls}) != report['stops_with_departures']:
         wrong.append('another number of stops than in the report')
     if doubts is not None and len(wrong) == of_packages:
@@ -513,7 +532,7 @@ def check(folder, packages, cut, last=None, today=None, slot=9600, margin=60, do
     totals = collections.Counter()
     for counts in result.values():
         totals.update(counts)
-    print(json.dumps({'packages': result, 'all': totals, 'taps': taps, 'differences': len(wrong), 'seconds': round(time.monotonic() - started)}, indent=1, ensure_ascii=False))
+    print(json.dumps({'packages': result, 'all': totals, 'taps': taps, 'there from two packages': again, 'differences': len(wrong), 'seconds': round(time.monotonic() - started)}, indent=1, ensure_ascii=False))
     return wrong
 
 

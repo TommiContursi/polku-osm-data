@@ -55,7 +55,8 @@ class Case(unittest.TestCase):
         self.work = Path(folder.name) / 'today'
         self.sources = patch.object(transit, 'SOURCES', {'Town': 'https://town.example/a.zip', 'Country': 'https://country.example/b.zip'})
         # four cells across the test's stops, and the rest of the world in the others
-        for change in (self.sources, patch.object(transit, 'CUT', self.cut())):
+        # (and a second bus is a large share of so few departures)
+        for change in (self.sources, patch.object(transit, 'CUT', self.cut()), patch.object(transit_check, 'TWICE_SHARE', 1)):
             change.start()
             self.addCleanup(change.stop)
         out = redirect_stdout(io.StringIO())
@@ -207,6 +208,8 @@ class Joining(Case):
         self.build()
         self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta'), ('7:01', '5', 'Ranta')])
         self.assertEqual(self.differences(), [])
+        with patch.object(transit_check, 'TWICE_SHARE', .005):  # many of them, and it's the joining that went wrong
+            self.assertRegex(self.differences()[0], 'from two packages')
 
     def test_the_check_finds_a_second_bus_that_was_joined_away(self):
         self.packages(self.TOWN, [('5', 0, '1111111', 'Ranta', [(s, f'7:{3 * i + late:02}') for i, s in enumerate('ABCD')]) for late in (0, 1)])

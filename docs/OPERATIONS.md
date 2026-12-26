@@ -342,8 +342,10 @@ the test routes: don't change it here. The manifest is in [tools/osm_data/README
 
 - **build**: downloads the publishers' packages (one at a time from each host, three tries, 15 minutes at most), reads and
   joins them, packs them, and compares every departure with the packages (`transit_check.py`). A publisher with a difference
-  keeps its last timetable, and the release is built and compared again; one difference then stops it. The run's summary has
-  the numbers. On 2026-12-26: 67,485 stops with departures, 168 million departures, 1.1 MB for the country.
+  keeps its last timetable, and the release is built and compared again; one difference then stops it. So does
+  a release where over 0.5 % of the departures are there from two packages: then the joining is at fault, not a publisher.
+  The run's summary has the numbers. On 2026-12-26: 67,495 stops with departures, 168.5 million departures (0.22 % of them
+  from two packages), 1.1 MB for the country.
 - **publish**: uploads the release, reads each file back whole, and makes it live. The seven newest releases stay.
 
 **A publisher whose package doesn't come or can't be read** keeps its last timetable, with its date, and so does an
