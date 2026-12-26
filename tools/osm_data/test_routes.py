@@ -140,6 +140,17 @@ class RouteTests(unittest.TestCase):
         self.assertEqual([len(json.loads(e)['lines'][0]) for e in got], [4, 2, 2])
         self.assertIn('2 of 3 marked routes have no climb', said.call_args[0][0])
 
+    def test_a_long_route_with_a_ferry_out_of_the_countries_is_whole_in_the_tiles_there_are(self):
+        far = [[240000000 + 2000000 * i, 603000000] for i in range(12)]  # (11 km each; the countries end after the sixth)
+        ways = {1: ({}, far[:6]), 2: ({'route': 'ferry'}, far[5:9]), 3: ({}, far[8:]), 4: ({}, [far[5], [far[5][0], 603100000]]), 5: ({}, [far[8], [far[8][0], 603100000]])}
+        route = lambda last: (['bicycle'], {'route': 'bicycle'}, [['w', w, ''] for w in range(1, last + 1)])
+        here = routes.tiles_of(far[:6])
+        got = {t: json.loads(e) for t, (e,) in routes.tiles({1: route(5)}, ways, None, here).items()}
+        self.assertEqual({tuple(r['at'][i:i + 2]) for r in got.values() for i in range(0, len(r['at']), 2)}, here)  # (each tile the app is told of is one it can read)
+        self.assertEqual(set(got), here)
+        self.assertEqual({rid for r in got.values() for rid, *_ in r['lines']}, {'1', '2', '3', '4', '5'})
+        self.assertEqual(routes.tiles({1: route(1)}, ways, None, {(0, 0)}), {})
+
     def test_the_climb_is_counted_as_the_app_does(self):
         class Hill:  # 100 m up over the first half, and down again, with a metre's noise
             def sample(self, lon, lat):
@@ -150,7 +161,8 @@ class RouteTests(unittest.TestCase):
 
     def test_a_tile_on_the_border_is_covered_whole(self):
         square = {'type': 'Polygon', 'coordinates': [[[24, 60], [25, 60], [25, 61], [24, 61], [24, 60]]]}
-        around = routes.border(square)
+        here, around = routes.border(square)
+        self.assertIn(routes.tile_of([240000001, 600000001]), here)
         x, y = routes.tile_of([240000001, 600000001])
         west = x / 1024 * 360 - 180
         self.assertLessEqual(min(c[0] for c in around['coordinates'][0][0]), west)

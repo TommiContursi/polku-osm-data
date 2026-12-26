@@ -319,7 +319,8 @@ def one_stage(relations):
 
 
 def tiles(relations, ways, terrain=None, where=None):
-    """{tile: [elements]}. `terrain`: the climbs' (the terrain copy's current.json); `where(tile)`: only routes that pass such a tile."""
+    """{tile: [elements]}. `terrain`: the climbs' (the terrain copy's current.json); `where`: the only tiles made, any
+    without it. A strand that passes none of them, beyond the countries, is in each of its route's."""
     one_stage(relations)
     above = defaultdict(list)
     for _, tags, listed in relations.values():
@@ -338,7 +339,10 @@ def tiles(relations, ways, terrain=None, where=None):
         facts, lines = got
         by_line = [tiles_of(line) for _, line in lines]
         passes = set().union(*by_line)
-        if where and not any(where(t) for t in passes):
+        if where is not None:
+            passes &= where
+            by_line = [on & where or passes for on in by_line]
+        if not passes:
             continue
         found.append((ref, facts, lines, by_line, passes))
     ups_of = iter(climbs_of(terrain, [[line for _, line in lines] for _, facts, lines, _, _ in found if facts['kinds'][0] != 'canoe']))
@@ -368,7 +372,7 @@ def write(tiles, output, source, bounds, attribution, license):
 
 
 def border(coverage):
-    """The tiles that meet the countries, as one coverage: a tile on the border has every route the countries know there."""
+    """The tiles that meet the countries, and the same as one coverage: a tile on the border has every route the countries know there."""
     from shapely import box
     from shapely.geometry import mapping, shape
     from shapely.ops import unary_union
@@ -379,20 +383,20 @@ def border(coverage):
     lon = lambda x: x / side * 360 - 180
     lat = lambda y: math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / side))))
     (x0, y0), (x1, y1) = tile_of((w * 1e7, n * 1e7)), tile_of((e * 1e7, s * 1e7))
-    cells = [c for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)
-             if near.intersects(c := box(lon(x) - 1e-5, lat(y + 1) - 1e-5, lon(x + 1) + 1e-5, lat(y) + 1e-5))]
-    joined = unary_union(cells).simplify(0)
+    cells = {(x, y): c for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)
+             if near.intersects(c := box(lon(x) - 1e-5, lat(y + 1) - 1e-5, lon(x + 1) + 1e-5, lat(y) + 1e-5))}
+    joined = unary_union([*cells.values()]).simplify(0)
     rings = lambda p: [[[round(v, 5) for v in c] for c in r] for r in p]
     polygons = [joined] if joined.geom_type == 'Polygon' else joined.geoms
-    return {'type': 'MultiPolygon', 'coordinates': [rings(mapping(p)['coordinates']) for p in polygons]}
+    return set(cells), {'type': 'MultiPolygon', 'coordinates': [rings(mapping(p)['coordinates']) for p in polygons]}
 
 
 def build(parts, output, source, coverage, attribution, license, terrain=None):
     """The countries' parts as one archive, and its record for the manifest but for the file's own; None with no routes at all."""
-    found = tiles(*read(parts), terrain)
+    here, around = border(coverage)
+    found = tiles(*read(parts), terrain, here)
     if not found:
         return None
-    around = border(coverage)
     points = [c for p in around['coordinates'] for c in p[0]]
     bounds = [f(c[i] for c in points) for f, i in ((min, 0), (min, 1), (max, 0), (max, 1))]
     sizes = write(found, output, source, bounds, attribution, license)
