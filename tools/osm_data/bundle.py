@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from tools.osm_data.builder import COUNTRIES, PRODUCT_ZOOMS, LICENSE_TEXT, nls_license, file_record, json_bytes, identity_rows, source_kind
+from tools.osm_data.builder import COUNTRIES, PRODUCT_ZOOMS, LICENSE_TEXT, nls_license, beside, file_record, json_bytes, identity_rows, source_kind
 from tools.osm_data.publish import local_release, validate
 from tools.osm_data.geometry_source import load_inputs, input_receipt
 from tools.osm_data import landtiles, littiles, trailtiles
@@ -124,9 +124,9 @@ def vector_tiles(inputs, stage, datasets, terrain):
     kinds={'trailtiles':(trailtiles.LAYER,{'cycleways':all(cycleways)},trailtiles.build(list(zip(archives('trails'),cycleways)),stage,attribution=credit)),
            'littiles':(littiles.LAYER,{},littiles.build(archives('lit'),stage,attribution=credit))}
     land=[path for c in abroad if (path:=inputs[c][0]/landtiles.FILE).exists()]
-    if land:  # (country builds from before 2026-12-26 have none)
-        if len(land)!=len(abroad):raise ValueError('Some countries lack their land details')
-        kinds['landtiles']=(landtiles.LAYER,{},landtiles.build(land,stage,attribution=credit))
+    if len(land)==len(abroad):  # (none where a country's build left them out, or is from before 2026-12-26)
+        made=beside('land details',stage,'landtiles-*',lambda:landtiles.build(land,stage,attribution=credit))
+        if made:kinds['landtiles']=(landtiles.LAYER,{},made)
     if terrain:
         from tools.osm_data import uphill  # (numpy and rasterio are needed only here)
         kinds['uptiles']=(uphill.LAYER,{},uphill.build(archives('trails'),stage,attribution=credit,terrain=terrain))

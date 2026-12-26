@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from tools.osm_data import builder, landtiles
 from tools.osm_data.test_builder import OSM
 from tools.osm_data.test_trailtiles import trails_archive, way
@@ -97,10 +98,33 @@ class CountryTests(unittest.TestCase):
             def drop(p):
                 (p/landtiles.FILE).unlink();m=json.loads((p/'manifest.json').read_text())
                 m['files']=[f for f in m['files'] if f['path']!=landtiles.FILE];(p/'manifest.json').write_text(json.dumps(m))
-            drop(paths[1])
-            with self.assertRaisesRegex(ValueError,'land details'):module.bundle(paths,root/'some')
-            drop(paths[2]);drop(paths[3])
-            self.assertFalse(any(d.get('kind')=='landtiles' for d in module.bundle(paths,root/'none')['datasets'].values()))
+            for out,gone in (('one gone',paths[1:2]),('none',paths[2:])):
+                for p in gone:drop(p)
+                self.assertFalse(any(d.get('kind')=='landtiles' for d in module.bundle(paths,root/out)['datasets'].values()),out)
+
+    def test_a_new_product_that_fails_is_left_out_and_the_release_is_whole(self):
+        module=self.module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);paths=self.inputs(root)
+            whole=module.bundle(paths,root/'whole')
+            def half(land,stage,**more):
+                (stage/'landtiles-11.pmtiles').write_bytes(b'half');raise OSError('tippecanoe was killed')
+            from tools.osm_data.publish import current,local_release,validate
+            with patch.object(module.landtiles,'build',half):m=module.bundle(paths,root/'without')
+            self.assertEqual(set(whole['datasets'])-set(m['datasets']),{'landtiles-14'})
+            self.assertFalse(any(f['path'].startswith('landtiles') for f in m['files']))
+            local_release(root/'without');validate(current(m),pointed=True)
+
+    def test_a_country_whose_new_product_fails_builds_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src=Path(tmp)/'source.osm';src.write_text(OSM);out=Path(tmp)/'sweden'
+            info={'url':builder.SOURCE_URL.replace('finland','sweden'),'timestamp':'2026-11-01T00:00:00Z','sha256':'a'*64,'bytes':src.stat().st_size}
+            def half(source,output):
+                Path(output).write_bytes(b'half');raise ValueError('an outline that crosses itself')
+            with patch.object(landtiles,'extract',half):m=builder.build_dataset(src,out,info,country='sweden',coverage=COVERAGE)
+            self.assertIn('ways',m['datasets'])
+            self.assertNotIn(landtiles.FILE,{f['path'] for f in m['files']})
+            self.assertFalse((out/landtiles.FILE).exists())
 
     def test_only_finland_may_bring_nls_surface_estimates(self):
         module=self.module()
