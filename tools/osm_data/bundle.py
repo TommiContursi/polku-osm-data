@@ -128,18 +128,21 @@ def vector_tiles(inputs, stage, datasets, terrain):
     polygons=lambda c:[c['coordinates']] if c['type']=='Polygon' else c['coordinates']
     coverage={'type':'MultiPolygon','coordinates':[p for m in ms for p in polygons(m['coverage'])]}
     parts=[inputs[c][0]/'routes.jsonl.gz' for c in COUNTRIES]
+    took={}
     if all(p.exists() for p in parts):  # (a country built before them has none)
+        since=time.monotonic()
         from tools.osm_data import routes  # (shapely, and numpy for the climbs, only here)
         name=stage/'routes.pmtiles'
         found=routes.build(parts,name,ms[0]['source'],coverage,credit,ms[0]['license'],terrain)
         if found:datasets['routes']={**found,'url':name.name,**{k:v for k,v in file_record(name).items() if k!='path'}}
+        took={'routes':{'seconds':round(time.monotonic()-since)}}
     bounds=[min(m['bounds'][0] for m in ms),min(m['bounds'][1] for m in ms),max(m['bounds'][2] for m in ms),max(m['bounds'][3] for m in ms)]
     for kind,(layer,more,(counts,_)) in kinds.items():
         for z,(name,tiles) in counts.items():
             record=file_record(stage/name)
             datasets[name.removesuffix('.pmtiles')]={'url':name,'bytes':record['bytes'],'sha256':record['sha256'],'format':'pmtiles-mvt',
                 'schema':1,'zoom':z,'tiles':tiles,'kind':kind,'layer':layer,'coverage':coverage,**more,'bounds':bounds,'source':ms[0]['source']}
-    return {kind:measured for kind,(_,_,(_,measured)) in kinds.items()}
+    return {**{kind:measured for kind,(_,_,(_,measured)) in kinds.items()},**took}
 
 
 def main():

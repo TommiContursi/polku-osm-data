@@ -51,13 +51,31 @@ class RouteTests(unittest.TestCase):
         ways = {1: (path, [A, B]), 2: (path, [B, C]), 3: (path, [C, [245015000, 603000900], g, B]), 4: (path, [C, f])}
         facts, lines = self.build(({'route': 'bicycle'}, [['w', 1, ''], ['w', 2, 'forward'], ['w', 3, 'forward'], ['w', 4, '']]), ways)
         self.assertEqual((sorted(rid for rid, _ in lines), facts['m']), (['1', '2', '4'], round(routes.length([A, f]))))
+        ways |= {w: ({'route': 'ferry'}, ways[w][1]) for w in (2, 3)}  # (and so is a ferry)
+        self.assertAlmostEqual(self.build(({'route': 'bicycle'}, [['w', 1, ''], ['w', 2, 'forward'], ['w', 3, 'forward'], ['w', 4, '']]), ways)[0]['boat'], routes.length([B, C]), delta=1)
 
     def test_a_stage_that_is_not_here_is_missing(self):
         relations = {1: (['hiking'], {'route': 'hiking'}, [['w', 1, ''], ['r', 77, '']])}
         self.assertEqual(routes.element(1, relations, {1: ({}, [A, B])}, {})[0]['miss'], 1)
-        # a trail whose one stage is here is there once, as the stage
+        # a trail whose one stage is here is there once, as the stage, with the name it lacks
+        relations = {1: (['hiking'], {'route': 'hiking', 'name': 'Etapp 15', 'ref': '15', 'from': 'X'}, [['r', 2, '']]), 2: (['hiking'], {'route': 'hiking', 'ref': 'B'}, [['w', 1, '']])}
+        (one,), = routes.tiles(relations, {1: ({}, [A, B])}).values()
+        self.assertEqual({k: v for k, v in json.loads(one).items() if k in ('id', 'name', 'ref', 'from', 'of')}, {'id': 2, 'name': 'Etapp 15', 'ref': 'B'})
         relations = {1: (['hiking'], {'route': 'hiking'}, [['r', 2, '']]), 2: (['hiking'], {'route': 'hiking'}, [['w', 1, '']])}
         self.assertEqual([routes.element(i, relations, {1: ({}, [A, B])}, {}) is None for i in (1, 2)], [True, False])
+
+    def test_a_long_trail_of_stages_is_its_stages_unless_it_has_a_line_of_its_own(self):
+        far = [[240000000 + 2000000 * i, 603000000] for i in range(12)]  # (11 km each)
+        ways = {i + 1: ({}, far[i:i + 2]) for i in range(11)}
+        stage = (['hiking'], {'route': 'hiking'}, [['w', w, ''] for w in range(1, 6)])
+        trail = lambda own: {1: (['hiking'], {'route': 'hiking'}, [['r', 2, ''], ['r', 3, ''], *own]), 2: stage, 3: (['hiking'], {'route': 'hiking'}, [['w', w, ''] for w in range(6, 11)])}
+        self.assertIsNone(routes.element(1, trail([['w', 5, '']]), ways, {}))
+        self.assertGreater(routes.element(1, trail([['w', 11, '']]), ways, {})[0]['m'], routes.LONG)
+
+    def test_a_way_that_is_gone_is_shut_and_a_bad_grade_is_none(self):
+        facts, _ = self.build(({'route': 'hiking'}, [['w', 1, ''], ['w', 2, '']]), {1: ({'abandoned:highway': 'path'}, [A, B]), 2: ({'highway': 'path', 'mtb:scale': '²', 'removed:highway': 'track'}, [B, C])})
+        self.assertAlmostEqual(facts['shut'], routes.length([A, B]), delta=1)
+        self.assertNotIn('mtb', facts)
 
     def test_a_route_over_a_border_is_whole(self):
         osm = '<osm version="0.6"><node id="1" lon="24.5" lat="60.3"/><node id="2" lon="24.501" lat="60.3"/><node id="3" lon="24.501" lat="60.301"/>%s' \

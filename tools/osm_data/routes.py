@@ -4,9 +4,12 @@ who looks after it, its grades, its climb and what's missing of it. One over LON
 archive."""
 
 from collections import Counter, defaultdict
+from functools import partial
 import gzip
 import json
 import math
+from multiprocessing import get_context
+import os
 
 import osmium
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
@@ -17,9 +20,11 @@ KINDS = ('hiking', 'foot', 'running', 'fitness_trail', 'mtb', 'bicycle', 'canoe'
 SAME = {'paddling': 'canoe', 'walking': 'foot', 'nordic_walking': 'foot'}
 TAGS = ('name', 'name:fi', 'name:sv', 'name:en', 'name:se', 'ref', 'network', 'osmc:symbol', 'colour', 'operator', 'from', 'to',
         'website', 'state')
-WAY_TAGS = ('highway', 'sac_scale', 'mtb:scale', 'access', 'foot', 'bicycle', 'canoe', 'disused', 'abandoned', 'route')
+NOT_NOW = ('disused', 'abandoned', 'razed', 'removed', 'demolished', 'proposed', 'construction')
+WAY_TAGS = {'highway', 'sac_scale', 'mtb:scale', 'access', 'foot', 'bicycle', 'canoe', 'disused', 'abandoned', 'route', *(f'{k}:highway' for k in NOT_NOW)}
 LONG = 100_000  # metres: a longer route isn't whole in every tile
 TOLERANCE = 2  # metres a drawn line may leave the mapped one
+OWN = 1000  # metres of a trail's line that none of its stages has, for it to be a route beside them
 BESIDE = 60  # metres apart at most: the two ways of a stretch that's one-way each way
 SIDE = {'alternative', 'alternate', 'variant', 'excursion', 'approach', 'connection', 'link', 'detour', 'shortcut', 'access', 'spur'}
 GONE = {'proposed', 'disused', 'abandoned', 'construction', 'removed', 'closed'}
@@ -172,7 +177,7 @@ def one_each(lines, roles):
 def shut(tags, kind):
     """Whether the way is closed to who the route is for, or isn't there."""
     own = tags.get({'mtb': 'bicycle', 'bicycle': 'bicycle', 'canoe': 'canoe'}.get(kind, 'foot'))
-    return (tags.get('highway') in ('construction', 'proposed') or 'yes' in (tags.get('disused'), tags.get('abandoned'))
+    return (tags.get('highway') in ('construction', 'proposed') or 'highway' not in tags and any(f'{k}:highway' in tags for k in NOT_NOW) or 'yes' in (tags.get('disused'), tags.get('abandoned'))
             or own in ('no', 'private') or own is None and tags.get('access') in ('no', 'private'))
 
 
@@ -188,23 +193,27 @@ def element(ref, relations, ways, above):
     if not here:
         return None
     lens = {w: length(pts) for w, (_, pts) in here.items()}
-    if inside and sum(lens.values()) > LONG:  # a trail of stages: each of them is a route of its own
-        return None
+    if inside and sum(lens.values()) > LONG:  # a trail of stages: each of them is a route of its own, but for a line only it has
+        staged = {w for k, child, _ in own if k == 'r' and child in relations for w, _ in members(relations, child, (ref,))[0]}
+        if sum(m for w, m in lens.items() if w not in staged) < OWN:
+            return None
     first = lambda strand: order[int(strand[0].split('_')[0])]
     lines = sorted(one_each(strands({w: pts for w, (_, pts) in here.items()}), dict(main)), key=first)
     far = sum(length(line) for _, line in lines)
+    drawn = {frozenset(p) for _, line in lines for p in zip(line, line[1:])}  # (not the other way of a stretch that's one-way each way)
+    walked = {w: here[w][0] for w in here if frozenset(map(tuple, here[w][1][:2])) in drawn}
     sac, mtb = Counter(), Counter()
-    for w, (t, _) in here.items():
+    for w, t in walked.items():
         if t.get('sac_scale') in SAC:
             sac[SAC.index(t['sac_scale']) + 1] += lens[w]
-        if t.get('mtb:scale', '')[:1].isdigit():
+        if t.get('mtb:scale', '')[:1] in {*'0123456'}:
             mtb[int(t['mtb:scale'][0])] += lens[w]
     facts = {'name': tags.get('name'), 'names': {k[5:]: v for k, v in tags.items() if k.startswith('name:') and v != tags.get('name')},
              'ref': tags.get('ref'), 'net': tags.get('network'), 'sign': tags.get('osmc:symbol'), 'colour': tags.get('colour'),
              'by': tags.get('operator'), 'from': tags.get('from'), 'to': tags.get('to'), 'web': tags.get('website'),
              'of': [n for n in dict.fromkeys(above.get(ref, ())) if n != tags.get('name')],
-             'miss': len({w for w in order if w not in here}) + lost, 'shut': round(sum(lens[w] for w, (t, _) in here.items() if shut(t, kind[0]))),
-             'boat': round(sum(lens[w] for w, (t, _) in here.items() if t.get('route') == 'ferry')),
+             'miss': len({w for w in order if w not in here}) + lost, 'shut': round(sum(lens[w] for w, t in walked.items() if shut(t, kind[0]))),
+             'boat': round(sum(lens[w] for w, t in walked.items() if t.get('route') == 'ferry')),
              'sac': {k: round(v) for k, v in sorted(sac.items())}, 'mtb': {k: round(v) for k, v in sorted(mtb.items())}}
     return {'type': 'route', 'id': ref, 'kinds': kind, 'm': round(far), **{k: v for k, v in facts.items() if v}}, lines
 
@@ -248,15 +257,43 @@ def tile_of(point, zoom=ZOOM):
     return math.floor((lon + 180) / 360 * 2 ** zoom), math.floor((1 - math.asinh(math.tan(lat)) / math.pi) / 2 * 2 ** zoom)
 
 
+_terrain = None
+
+
+def _batch(pointer, routes):
+    from tools.osm_data.uphill import Terrain
+    global _terrain
+    _terrain = _terrain or Terrain(pointer)  # (as uphill.py's: not in the pool's initializer)
+    return [climbs(lines, _terrain) for lines in routes]
+
+
+def climbed(pointer, routes, size=20):
+    """climbs() of each route's lines in turn, worked out by several processes: the terrain is read over the network."""
+    with get_context('spawn').Pool(2 * os.cpu_count()) as pool:
+        for part in pool.imap(partial(_batch, pointer), (routes[i:i + size] for i in range(0, len(routes), size))):
+            yield from part
+
+
+def one_stage(relations):
+    """A trail of one stage is that stage (element()), which has the trail's name and the rest where it has none itself."""
+    for _, tags, own in relations.values():
+        if len(own) == 1 and own[0][0] == 'r' and own[0][1] in relations:
+            of = relations[own[0][1]][1]
+            for k in TAGS:
+                if k in tags and k not in of and not (k.startswith('name:') and 'name' in of) and k not in ('from', 'to', 'state'):
+                    of[k] = tags[k]
+
+
 def tiles(relations, ways, terrain=None, where=None):
-    """{tile: [elements]}. `terrain`: the climb's; `where(tile)`: only routes that pass such a tile."""
+    """{tile: [elements]}. `terrain`: the climbs' (the terrain copy's current.json); `where(tile)`: only routes that pass such a tile."""
+    one_stage(relations)
     above = defaultdict(list)
     for _, tags, listed in relations.values():
         if tags.get('name'):
             for kind, child, _ in listed:
                 if kind == 'r':
                     above[child].append(tags['name'])
-    out = defaultdict(list)
+    out, found = defaultdict(list), []
     # (routes near each other in turn, so the terrain is read once for them)
     starts = {ref: min((w for kind, w, _ in listed if kind == 'w' and w in ways and ways[w][1]), default=None) for ref, (_, _, listed) in relations.items()}
     near = lambda ref: (tile_of(ways[starts[ref]][1][0]) if starts[ref] else (0, 0), ref)
@@ -269,7 +306,11 @@ def tiles(relations, ways, terrain=None, where=None):
         passes = set().union(*by_line)
         if where and not any(where(t) for t in passes):
             continue
-        ups = climbs([line for _, line in lines], terrain) if terrain and facts['kinds'][0] != 'canoe' else [None] * len(lines)
+        found.append((ref, facts, lines, by_line, passes))
+    high = [[line for _, line in lines] for _, facts, lines, _, _ in found if facts['kinds'][0] != 'canoe'] if terrain else []
+    ups_of = climbed(terrain, high) if high else iter(())
+    for ref, facts, lines, by_line, passes in found:
+        ups = next(ups_of) if terrain and facts['kinds'][0] != 'canoe' else [None] * len(lines)
         packed = [[rid, polyline(simplified(line, TOLERANCE)), *(up or ())] for (rid, line), up in zip(lines, ups)]
         whole = facts['m'] <= LONG and encoded({**facts, 'lines': packed})
         at = [v for t in sorted(passes) for v in t]
@@ -315,8 +356,7 @@ def border(coverage):
 
 def build(parts, output, source, coverage, attribution, license, terrain=None):
     """The countries' parts as one archive, and its record for the manifest but for the file's own; None with no routes at all."""
-    from tools.osm_data.uphill import Terrain
-    found = tiles(*read(parts), terrain and Terrain(terrain))
+    found = tiles(*read(parts), terrain)
     if not found:
         return None
     around = border(coverage)
