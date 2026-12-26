@@ -88,7 +88,7 @@ reported total is the bytes and number of files needed without PMTiles.
 
 ## Additional named products
 
-The same stage emits trail/barrier nodes and ways at z13, winter ways at z12 (including ski tracks, ice roads, winter roads and thin ice without highways, and thin-ice multipolygons as assembled `area` rings), water hazards at z11, river barriers, locks and canoe portages at z11, overnight places at z12, and points at z12: places by kind (`POINT_KINDS`: help, water and toilets, groceries and fuel, sleep and shelter, rest stops, bike, on the water, public transport and landmarks), each `{type, id, kind, lon, lat, tags}` at one point, a way's or a relation's centre, with only the tags in `POINT_TAGS`; none with `access=private` or `no`, nor drinking water marked `drinking_water=no`. The manifest's points record lists the kinds the release keeps (`kinds`), and `measurements.json` counts each kind and the relations left out where the extract cut them. It also emits districts at z12 (`districts.py`): a label point for each `admin_level` 9 or 10 boundary that osmium assembles and that has no place point of its name inside it of a kind the base map draws, at the point furthest from its edges, as `{type: 'district', id, lon, lat, level, name, name:sv}`; `measurements.json` counts those `named_by_the_map`, `numbered` and `unassembled`. Predicates mirror the existing browser queries, before their slim display adapters. Features other than points retain original type/ID, all tags, way nodes/geometry and place centres. Place relation members/roles are retained, and unavailable member geometry rejects the build. Gzip tiles above 8 MiB or decoded JSON above 32 MiB reject the candidate. `measurements.json.products` reports counts and compressed/raw tile distributions.
+The same stage emits trail/barrier nodes and ways at z13, winter ways at z12 (including ski tracks, ice roads, winter roads and thin ice without highways, and thin-ice multipolygons as assembled `area` rings), water hazards at z11, river barriers, locks and canoe portages at z11, overnight places at z12, and points at z12: places by kind (`POINT_KINDS`: help, water and toilets, groceries and fuel, sleep and shelter, rest stops, bike, on the water, public transport and landmarks), each `{type, id, kind, lon, lat, tags}` at one point, a way's or a relation's centre, with only the tags in `POINT_TAGS`; none with `access=private` or `no`, nor drinking water marked `drinking_water=no`. The manifest's points record lists the kinds the release keeps (`kinds`), and `measurements.json` counts each kind and the relations left out where the extract cut them. Eateries, a product of their own at z12, are places to eat and drink (`EATERY_KINDS`: `cafe`, `restaurant` with fast food, `bar` with pubs) in the same records, with only the tags in `EATERY_TAGS` and `kinds` in their manifest record; an object that is one of the points' kinds too stays in points. It also emits districts at z12 (`districts.py`): a label point for each `admin_level` 9 or 10 boundary that osmium assembles and that has no place point of its name inside it of a kind the base map draws, at the point furthest from its edges, as `{type: 'district', id, lon, lat, level, name, name:sv}`; `measurements.json` counts those `named_by_the_map`, `numbered` and `unassembled`. Predicates mirror the existing browser queries, before their slim display adapters. Features other than points retain original type/ID, all tags, way nodes/geometry and place centres. Place relation members/roles are retained, and unavailable member geometry rejects the build. Gzip tiles above 8 MiB or decoded JSON above 32 MiB reject the candidate. `measurements.json.products` reports counts and compressed/raw tile distributions.
 
 These optional datasets are additive to schema 1; old clients continue reading ways/lighting, and new clients fall back when a product has not been published.
 
@@ -193,6 +193,20 @@ The bundle makes two more sets beside the trail tiles, each from an archive the 
 
 Their datasets are like the trail tiles' (`kind` `littiles` and `uptiles`), and `measurements.json` and `health.py` treat
 them the same way.
+
+## The land's details
+
+`landtiles-<z>.pmtiles`, z11 to z14, are the land's details in Sweden, Norway and Estonia (`landtiles.py`, Polku #1330):
+one layer, `land`, whose features say what they are in `kind`. Names of the terrain, power lines and pylons, masts,
+chimneys and towers, dams, breakwaters, rapids, rocks and shoals, and car parks. Each country's build picks its own from
+its source into `land.jsonl.gz`, one object a line as `[type, id, features]`, which stays out of the release; the bundle
+tiles them together, an object in two countries' files once. Finland has none, and what lies inside its border
+(`data/finland-land.geojson`) is left out. A name to write on the map has `label`, and `size`, its area's width in metres;
+the same name within 1 km is written once, where it shows from further out, or at the larger area, and not at all where
+OpenFreeMap's tiles write it (`WRITTEN`: an island's, a hamlet's). An area that crosses the edge of a country's source isn't
+complete there, so it has no name. Properties: `name`, `name:fi`, `name:sami`, `name:latin`, `kv`, `minor`, `height`
+(metres), `access` (a car park's: `private`, `customers` or `permit`; none where anyone may park) and `grade` (rapids').
+A bundle of country builds from before the product leaves it out.
 
 ## Local geometry format
 

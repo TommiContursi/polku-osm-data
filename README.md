@@ -2,7 +2,7 @@
 
 The build behind the OpenStreetMap data that [Polku](https://polkumap.com) reads: complete roads,
 paths, lighting, trail details, winter ways, water hazards, river barriers, overnight places, reedbeds, places by kind
-(help, water, toilets, shelter, rest stops and more),
+(help, water, toilets, shelter, rest stops and more), places to eat and drink,
 full-tag inspection, area geometry and the trails as vector tiles for Finland, Sweden, Norway and Estonia, as static
 PMTiles archives at `https://ducksoft.fi/polku-osm/`.
 

@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from tools.osm_data import builder
+from unittest.mock import patch
+from tools.osm_data import builder, landtiles
 from tools.osm_data.test_builder import OSM
 from tools.osm_data.test_trailtiles import trails_archive, way
 
@@ -32,16 +33,21 @@ class CountryTests(unittest.TestCase):
         self.assertEqual(len(result['coordinates'][1]),1)
         with self.assertRaises(ValueError):builder.parse_poly('none\n1\nnan 2\nEND\nEND')
 
-    def inputs(self,root,*,conflict=False,mixed=False,mirror=False,mixed_source=False,nls=None):
+    def inputs(self,root,*,conflict=False,mixed=False,mirror=False,mixed_source=False,nls=None,marked=True):
         paths=[]
         for i,country in enumerate(COUNTRIES):
             p=root/country;p.mkdir();paths.append(p)
             files={'ways.pmtiles':b'fixture archive', 'LICENSE.txt':b'OpenStreetMap ODbL',
                    'identities.jsonl.gz':gzip.compress(json.dumps(['way',10,('b' if conflict and i==1 else 'a')*64]).encode()+b'\n',mtime=0)}
-            zooms={'ways':14,'lit':13,'trails':13,'winter':12,'hazards':11,'barriers':11,'places':12,'inspection':14,'wetlands':12,'points':12,'districts':12}
+            zooms={'ways':14,'lit':13,'trails':13,'winter':12,'hazards':11,'barriers':11,'places':12,'inspection':14,'wetlands':12,'points':12,'eateries':12,'districts':12}
             if nls==country:zooms['nls']=12
             files['trails.pmtiles']=trails_archive()  # (the bundle makes the trail tiles from it)
             files['lit.pmtiles']=trails_archive([way(7,{'highway':'footway','lit':'yes'},[[0.09,0.10],[0.11,0.10]])])  # (and the lit tiles)
+            if country!='finland':  # (and the land's details beyond Finland)
+                files[landtiles.FILE]=gzip.compress(json.dumps(['node',i,[landtiles.feature('Point',[0.1,0.1],{'kind':'mast'},14)]]).encode())
+            if marked:  # (and the marked routes: one over the border, a way of it in each country)
+                files['routes.jsonl.gz']=gzip.compress(b'\n'.join(json.dumps(r).encode() for r in (
+                    ['r',5,{'route':'hiking','name':'Border'},[['w',20+j,''] for j in range(4)]],['w',20+i,{'highway':'path'},[[1000000+i*10000,1000000],[1010000+i*10000,1000000]]])))
             for name in zooms:
                 files.setdefault(name+'.pmtiles',('fixture '+name).encode())
             records=[]
@@ -77,6 +83,10 @@ class CountryTests(unittest.TestCase):
                              ('trailtiles',14,'pmtiles-mvt',m['source'],[COVERAGE['coordinates']]*4),'one tileset over the four countries')
             lit=m['datasets']['littiles-13']
             self.assertEqual((lit['kind'],lit['layer'],lit['coverage'],lit['source']),('littiles','lit',tiles['coverage'],m['source']))
+            land=m['datasets']['landtiles-14']
+            self.assertEqual((land['kind'],land['layer'],land['coverage']['coordinates']),('landtiles','land',[COVERAGE['coordinates']]*3),'none in Finland')
+            marked=m['datasets']['routes']
+            self.assertEqual((marked['kind'],marked['format'],marked['zoom'],marked['tiles'],marked['source']),('routes','pmtiles-json',10,1,m['source']),'one archive, a route over the borders in it once')
             self.assertFalse(any(d.get('kind')=='uptiles' for d in m['datasets'].values()),'no uphill grades without the terrain copy')
             self.assertEqual(tiles['cycleways'],all(m['datasets'][f'{c}trails'].get('cycleways') is True for c in ['','sweden-','norway-','estonia-']))
             self.assertEqual(json.loads((out/'measurements.json').read_bytes())['trailtiles']['ways'],5,'a way in two countries is drawn once')
@@ -85,6 +95,42 @@ class CountryTests(unittest.TestCase):
             from tools.osm_data.publish import local_release,current,validate
             local_release(out);validate(current(m),pointed=True)
             self.assertEqual([current(m)['datasets'][k+'points']['kinds'] for k in ('','sweden-')],[['spring'],['spring','toilets']],'each country keeps its kinds of place')
+
+    def test_country_builds_from_before_the_land_details_bundle_without_them(self):
+        module=self.module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);paths=self.inputs(root)
+            def drop(p):
+                (p/landtiles.FILE).unlink();m=json.loads((p/'manifest.json').read_text())
+                m['files']=[f for f in m['files'] if f['path']!=landtiles.FILE];(p/'manifest.json').write_text(json.dumps(m))
+            for out,gone in (('one gone',paths[1:2]),('none',paths[2:])):
+                for p in gone:drop(p)
+                self.assertFalse(any(d.get('kind')=='landtiles' for d in module.bundle(paths,root/out)['datasets'].values()),out)
+
+    def test_a_new_product_that_fails_is_left_out_and_the_release_is_whole(self):
+        module=self.module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);paths=self.inputs(root)
+            whole=module.bundle(paths,root/'whole')
+            def half(land,stage,**more):
+                (stage/'landtiles-11.pmtiles').write_bytes(b'half');raise OSError('tippecanoe was killed')
+            from tools.osm_data import routes
+            from tools.osm_data.publish import current,local_release,validate
+            with patch.object(module.landtiles,'build',half),patch.object(routes,'build',side_effect=OSError('HTTP 429')):m=module.bundle(paths,root/'without')
+            self.assertEqual(set(whole['datasets'])-set(m['datasets']),{'landtiles-14','routes'})
+            self.assertFalse(any(f['path'].startswith(('landtiles','routes')) for f in m['files']))
+            local_release(root/'without');validate(current(m),pointed=True)
+
+    def test_a_country_whose_new_product_fails_builds_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src=Path(tmp)/'source.osm';src.write_text(OSM);out=Path(tmp)/'sweden'
+            info={'url':builder.SOURCE_URL.replace('finland','sweden'),'timestamp':'2026-11-01T00:00:00Z','sha256':'a'*64,'bytes':src.stat().st_size}
+            def half(source,output):
+                Path(output).write_bytes(b'half');raise ValueError('an outline that crosses itself')
+            with patch.object(landtiles,'extract',half):m=builder.build_dataset(src,out,info,country='sweden',coverage=COVERAGE)
+            self.assertIn('ways',m['datasets'])
+            self.assertNotIn(landtiles.FILE,{f['path'] for f in m['files']})
+            self.assertFalse((out/landtiles.FILE).exists())
 
     def test_only_finland_may_bring_nls_surface_estimates(self):
         module=self.module()

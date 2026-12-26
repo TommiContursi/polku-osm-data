@@ -110,6 +110,37 @@ class HealthTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/('districts'+str(read)))
 
+    def test_a_release_with_eateries_needs_their_four_archives_too(self):
+        for read in [44,40]:
+            with self.subTest(read=read):
+                live=pointer(self.m)
+                live['datasets']={str(i):{'url':'releases/new/'+str(i)+'.pmtiles'} for i in range(28)}
+                live['datasets'].update({k:{'url':'releases/new/'+k+'.pmtiles'} for c in ['','sweden-','norway-','estonia-'] for k in [c+'wetlands',c+'points',c+'districts',c+'eateries']})
+                def browser(*args,**kwargs):
+                    products={'network':[{'url':'https://data.example/polku-osm/'+d['url']} for d in list(live['datasets'].values())[:read]]}
+                    json.dump({'cases':{'desktop':[dict(products,lighting={'network':[]},details={})]*16,'phone_emulated':[dict(products,lighting={'network':[]},details={})]*16}},kwargs['stdout'])
+                with patch.object(health.p,'check',return_value=live),patch.object(health.subprocess,'run',side_effect=browser):
+                    if read==44:self.assertEqual(health.verify(self.root/('eateries'+str(read)))['archive_count'],44)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/('eateries'+str(read)))
+
+    def test_a_release_with_every_product_counts_66_archives_and_the_routes_beside_them(self):
+        live=pointer(self.m)
+        names=[c+k for c in ('','sweden-','norway-','estonia-') for k in ('ways','lit','trails','winter','hazards','places','inspection','wetlands','points','barriers','districts','eateries')]
+        kinds={f'{k}-{z}':k for k,zooms in (('trailtiles',range(10,15)),('littiles',range(9,14)),('uptiles',(12,13)),('landtiles',range(11,15))) for z in zooms}
+        live['datasets']={k:{'url':f'releases/new/{k}.pmtiles',**({'kind':kinds[k]} if k in kinds else {})} for k in [*names,'geometry','nls','routes',*kinds]}
+        self.assertEqual(len(live['datasets']),67)
+        for left in ('routes','sweden-eateries','landtiles-12'):
+            def browser(*args,**kwargs):
+                network=[{'url':'https://data.example/polku-osm/'+d['url']} for k,d in live['datasets'].items() if k not in ('routes',left)]
+                case=[{'network':network,'lighting':{'network':[]},'details':{}}]*16
+                areas=[{'complete':True,'consumers_verified':True}]*6
+                json.dump({'cases':{'desktop':case,'phone_emulated':case},'geometry_checks':{'desktop':areas,'phone_emulated':areas}},kwargs['stdout'])
+            with self.subTest(left=left),patch.object(health.p,'check',return_value=live),patch.object(health.subprocess,'run',side_effect=browser):
+                if left=='routes':self.assertEqual(health.verify(self.root/left)['archive_count'],66)
+                else:
+                    with self.assertRaisesRegex(ValueError,'archives'):health.verify(self.root/left)
+
     def test_finlands_nls_surface_estimates_are_one_archive_more(self):
         for read in [37,36]:
             with self.subTest(read=read):
