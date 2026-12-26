@@ -291,8 +291,12 @@ def _batch(pointer, routes):
 def climbed(pointer, routes, size=20):
     """climbs() of each route's lines in turn, worked out by several processes: the terrain is read over the network."""
     with ProcessPoolExecutor(2 * os.cpu_count(), mp_context=get_context('spawn')) as pool:  # (one that's killed is an error, not a wait for ever)
-        for part in pool.map(partial(_batch, pointer), (routes[i:i + size] for i in range(0, len(routes), size)), timeout=CLIMBING):
-            yield from part
+        try:
+            for part in pool.map(partial(_batch, pointer), (routes[i:i + size] for i in range(0, len(routes), size)), timeout=CLIMBING):
+                yield from part
+        except BaseException:
+            pool.terminate_workers()  # (leaving it would wait for the reads under way)
+            raise
 
 
 def climbs_of(terrain, routes):

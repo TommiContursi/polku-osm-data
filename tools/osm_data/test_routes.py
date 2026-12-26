@@ -1,7 +1,9 @@
 """Marked routes (Polku #2540): strands, what's missing, and one route over two countries."""
 import json
 from pathlib import Path
+import socket
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -150,6 +152,14 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(set(got), here)
         self.assertEqual({rid for r in got.values() for rid, *_ in r['lines']}, {'1', '2', '3', '4', '5'})
         self.assertEqual(routes.tiles({1: route(1)}, ways, None, {(0, 0)}), {})
+
+    def test_climbs_that_take_too_long_are_not_waited_for(self):
+        with socket.create_server(('127.0.0.1', 0)) as silent, patch.object(routes, 'CLIMBING', .5), patch('builtins.print') as said:  # (a host that never answers: a read of it takes a minute)
+            since = time.monotonic()
+            got = routes.climbs_of(f'http://127.0.0.1:{silent.getsockname()[1]}/current.json', [[[A, B]]] * 30)
+        self.assertLess(time.monotonic() - since, 30)
+        self.assertEqual(got, [[None]] * 30)
+        self.assertIn('TimeoutError', said.call_args[0][0])
 
     def test_the_climb_is_counted_as_the_app_does(self):
         class Hill:  # 100 m up over the first half, and down again, with a metre's noise
