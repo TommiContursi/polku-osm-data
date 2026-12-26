@@ -99,7 +99,7 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(rows['node', 10][0]['properties'], {'kind': 'cape', 'name': 'Näset', 'name:fi': 'Niemi', 'label': True})
         label, = rows['relation', 30]
         self.assertEqual(label['properties'], {'kind': 'wetland', 'name': 'Stormyren', 'label': True, 'size': 2200})
-        self.assertEqual(label['tippecanoe'], {'minzoom': 13})  # (2.2 km long)
+        self.assertEqual(label['tippecanoe'], {'minzoom': 12})  # (2.2 km long)
 
 
 class BorderTest(unittest.TestCase):
@@ -139,6 +139,20 @@ class TilesTest(unittest.TestCase):
             class East:
                 def __contains__(self, spot): return spot[0] > 12.305
             self.assertEqual(kept([at(1, 12.3), at(2, 12.31, 13)], East()), [12.3])
+
+    def test_a_name_the_base_map_writes_there_is_not_written_again(self):
+        ring = [[[[12.3, 62.1], [12.32, 62.1], [12.32, 62.11], [12.3, 62.11], [12.3, 62.1]]]]
+        made = lambda ref, tags, form='area', at=ring: ['way', ref, list(landtiles.features(tags, form, at))]
+        rows = [made(1, {'place': 'island', 'name': 'Bråtö', 'natural': 'bare_rock'}),  # the island itself is rock
+                made(2, {'natural': 'wetland', 'name': 'Dalen'}), made(3, {'place': 'hamlet', 'name': 'Dalen'}, 'point', [12.315, 62.105]),
+                made(4, {'natural': 'wetland', 'name': 'Holmen'}), made(5, {'place': 'island', 'name': 'Holmen'}, 'point', [12.4, 62.105]),  # 5 km away
+                made(6, {'place': 'islet', 'name': 'Kobben'}, 'point', [12.5, 62.105])]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sweden.gz'
+            path.write_bytes(gzip.compress(b''.join(json.dumps(r).encode() + b'\n' for r in rows)))
+            found = [f['properties'] for f in landtiles.land([path], landtiles.Border())]
+        self.assertEqual([p['name'] for p in found if 'label' in p], ['Holmen', 'Kobben'])
+        self.assertNotIn('written', {p['kind'] for p in found})
 
     def test_two_countries_copies_make_one_map(self):
         at = lambda ref, lon, zoom=12, **more: ['node', ref, [landtiles.feature('Point', [lon, 62.1], {'kind': 'cape', 'name': f'Cape {ref}', **more}, zoom)]]

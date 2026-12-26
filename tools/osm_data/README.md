@@ -190,7 +190,8 @@ chimneys and towers, dams, breakwaters, rapids, rocks and shoals, and car parks.
 its source into `land.jsonl.gz`, one object a line as `[type, id, features]`, which stays out of the release; the bundle
 tiles them together, an object in two countries' files once. Finland has none, and what lies inside its border
 (`data/finland-land.geojson`) is left out. A name to write on the map has `label`, and `size`, its area's width in metres;
-the same name within 1 km is written once, where it shows from further out, or at the larger area. An area that crosses the edge of a country's source isn't
+the same name within 1 km is written once, where it shows from further out, or at the larger area, and not at all where
+OpenFreeMap's tiles write it (`WRITTEN`: an island's, a hamlet's). An area that crosses the edge of a country's source isn't
 complete there, so it has no name. Properties: `name`, `name:fi`, `name:sami`, `name:latin`, `kv`, `minor`, `height`
 (metres), `access` (a car park's: `private`, `customers` or `permit`; none where anyone may park) and `grade` (rapids').
 A bundle of country builds from before the product leaves it out.

@@ -24,12 +24,16 @@ OUTLINE = Path(__file__).resolve().parents[2] / 'data/finland-land.geojson'  # F
 KEYS = ('natural', 'power', 'man_made', 'waterway', 'amenity', 'place', 'landuse', 'seamark:type', 'whitewater:section_grade', 'whitewater:rapid_grade')
 
 # A name's first zoom by how far its area reaches, metres; a point has no size, so its kind says
-REACH = [(8000, 11), (3000, 12), (1200, 13)]
-NAMED = {'natural': {'wetland': 14, 'cape': 13, 'peninsula': 12, 'isthmus': 13, 'valley': 12, 'gorge': 13, 'hill': 13, 'ridge': 13, 'arete': 13,
-                     'cliff': 14, 'rock': 14, 'stone': 14, 'bare_rock': 14, 'scree': 14, 'beach': 14, 'shoal': 14, 'reef': 14, 'wood': 14, 'heath': 14,
-                     'fell': 13, 'moor': 14, 'plateau': 12, 'mountain_range': 11, 'massif': 11, 'sand': 14, 'dune': 14, 'grassland': 14, 'glacier': 12,
-                     'shingle': 14, 'cirque': 13, 'couloir': 14, 'sinkhole': 14, 'crevasse': 14},
-         'landuse': {'forest': 14}, 'place': {'locality': 14}}
+REACH = [(5000, 11), (1200, 12)]
+NAMED = [('place', {'islet': 13}),  # (before the rock or the wood that it is)
+         ('natural', {'wetland': 13, 'cape': 12, 'peninsula': 11, 'isthmus': 12, 'valley': 11, 'gorge': 12, 'hill': 12, 'ridge': 12, 'arete': 12,
+                      'cliff': 13, 'rock': 13, 'stone': 13, 'bare_rock': 13, 'scree': 13, 'beach': 13, 'shoal': 13, 'reef': 13, 'wood': 13, 'heath': 13,
+                      'fell': 12, 'moor': 13, 'plateau': 11, 'mountain_range': 11, 'massif': 11, 'sand': 13, 'dune': 13, 'grassland': 13, 'glacier': 11,
+                      'shingle': 13, 'cirque': 12, 'couloir': 13, 'sinkhole': 13, 'crevasse': 13}),
+         ('landuse', {'forest': 13}), ('place', {'locality': 13})]
+# Names the base map's own tiles write (it has no islets): kept in the countries' copies as `written`, so that none is written twice
+WRITTEN = {'place': {'island', 'isolated_dwelling', 'hamlet', 'neighbourhood', 'village', 'suburb', 'quarter', 'town'},
+           'natural': {'bay', 'peak', 'saddle'}, 'leisure': {'swimming_area'}}
 DAMS = {('waterway', 'dam'): 'dam', ('waterway', 'weir'): 'dam', ('waterway', 'lock_gate'): 'lock_gate',
         ('man_made', 'breakwater'): 'breakwater', ('man_made', 'groyne'): 'breakwater'}
 MASTS = {'mast': 'mast', 'communications_tower': 'mast', 'antenna': 'mast', 'tower': 'tower',  # (a tower for telecoms is a mast)
@@ -109,7 +113,12 @@ def names(tags):
 
 def named(tags):
     """The kind of terrain a name is of and a point's first zoom, or None: the base map's own tiles name the rest."""
-    return next(((tags.get(k), zooms[tags.get(k)]) for k, zooms in NAMED.items() if tags.get(k) in zooms), None) if tags.get('name') else None
+    return next(((tags.get(k), zooms[tags.get(k)]) for k, zooms in NAMED if tags.get(k) in zooms), None) if tags.get('name') else None
+
+
+def written(tags):
+    """Whether the base map writes the object's name."""
+    return bool(tags.get('name')) and any(tags.get(k) in values for k, values in WRITTEN.items())
 
 
 def reach(ring):
@@ -138,6 +147,9 @@ def feature(geometry, coordinates, properties, zoom):
 def features(tags, form, coordinates):
     """An object's features: what it is, and its name as a point (`label`), one feature where it's a point itself."""
     what, name = thing(tags, form), named(tags)
+    if written(tags):
+        at = coordinates if form == 'point' else coordinates[len(coordinates) // 2] if form == 'line' else inside(max(coordinates, key=lambda r: reach(r[0])))
+        yield feature('Point', at, {'kind': 'written', 'name': tags['name']}, 0)
     if form == 'point':
         if what or name:
             kind = what or ({'kind': name[0]}, name[1])
@@ -161,7 +173,7 @@ def features(tags, form, coordinates):
             at, ring = inside(rings), rings[0]
         far = reach(ring)
         yield feature('Point', at, {'kind': name[0] if name else what[0]['kind'], **names(tags), 'label': True, 'size': int(round(far, -2)) or None},
-                      next((z for least, z in REACH if far >= least), 14))
+                      next((z for least, z in REACH if far >= least), 13 if name else 14))
 
 
 def wanted(source):
@@ -169,7 +181,7 @@ def wanted(source):
     for o in osmium.FileProcessor(str(source)).with_filter(osmium.filter.KeyFilter(*KEYS)):
         tags = dict(o.tags)
         forms = ('point',) if o.is_node() else ('line', 'area') if o.is_way() else ('area',)
-        if (o.is_relation() and tags.get('type') != 'multipolygon') or not (named(tags) or any(thing(tags, f) for f in forms)):
+        if (o.is_relation() and tags.get('type') != 'multipolygon') or not (named(tags) or written(tags) or any(thing(tags, f) for f in forms)):
             continue
         yield 'node' if o.is_node() else 'way' if o.is_way() else 'relation', o.id
 
@@ -260,16 +272,17 @@ def copies(paths):
 
 
 def twice(paths, finland):
-    """The objects whose name is on the map already within SAME of them: at one that shows from further out, or a larger one."""
+    """The objects whose name is on the map already within SAME of them: the base map's own, one that shows from further
+    out, or a larger one."""
     spots, again = {}, set()
     for key, made in copies(paths):
         for f in made:
-            if f['properties'].get('label') and f['geometry']['coordinates'] not in finland:
+            if (f['properties'].get('label') or f['properties']['kind'] == 'written') and f['geometry']['coordinates'] not in finland:
                 spots.setdefault(f['properties']['name'], []).append(((f['tippecanoe']['minzoom'], -f['properties'].get('size', 0)), key, f['geometry']['coordinates']))
     for near in spots.values():
         kept = []
-        for _, key, at in sorted(near):
-            if any(reach([at, there]) < SAME for there in kept):
+        for (zoom, _), key, at in sorted(near):
+            if zoom and any(reach([at, there]) < SAME for there in kept):
                 again.add(key)
             else:
                 kept.append(at)
@@ -283,7 +296,7 @@ def land(paths, finland):
         for f in made:
             if key in again:
                 f['properties'].pop('label', None)
-            if f := abroad(f, finland):
+            if f['properties']['kind'] != 'written' and (f := abroad(f, finland)):
                 yield f
 
 
