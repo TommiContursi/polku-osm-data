@@ -396,6 +396,46 @@ manifest is `polku-turns/releases/<release>/current.json`, under the routing rel
 `shape.bin` and one `style-<n>.bin` for each of `styles` are the files unpacked; only the engine reads them, and each
 names its release, its region and its style inside.
 
+## Timetables
+
+`transit.py` makes them from the publishers' GTFS packages, the `SOURCES` in it: bus and tram departures (`route_type` 0,
+3, 11 and 700–999) from every stop in Finland, without a trip's last stop, `pickup_type` 1 and FlixBus. A trip that two
+packages have is taken from the first of them. A release in `polku-transit/releases/<release>/`:
+
+- `country.dat`: a page with every stop.
+- `cells-1.dat`: the country cut into cells, a slot of `SLOT` (9,600) bytes for each: its page's length in two bytes
+  (big-endian, 0 for an empty cell), the page, and zeros. The page has the stops in the cell and up to 60 m round it.
+- `cells-2.dat` and so on: the same slots, with the days that didn't fit in the file before.
+- `report.json`: the numbers, and each publisher's departures by day before the packages were joined.
+- `manifest.json`: every file's size and SHA-256.
+
+The live release is `current.json` (its manifest) and `live-1.dat` (its `cells-1.dat`).
+
+**The cut** is `transit_cells.txt`, bits in hexadecimal: starting from the web map's whole square, 1 is a square cut in
+four (north-west, north-east, south-west, south-east, each at once followed by its own bits), 0 is a cell. Cells are
+numbered in that order.
+
+**A page** is a zlib stream. Inside, `u` is a varint (7 bits at a time, the lowest first), `i` a zigzag varint, `text`
+a `u` length and UTF-8; `deltas` are `i`, each the difference from the one before, the first from 0; `runs` are a `u`
+count and then pairs of `u`, a value and how many times:
+
+1. `u` × 6: format version (1), base (days from 1970-01-01, a Monday), and as days from base: the day it was made, the
+   first and the last day it's whole for; then 1 if the next file goes on from there, else 0. `text`: the release.
+2. Names: `u` count, `text` each.
+3. Stops: `u` count, then `deltas` of latitude × 50,000, of longitude × 25,000 and of the name's number; then for each
+   stop its code and its platform, `text` × 2.
+4. Patterns: `u` count; for each `u` × 4: publisher, `route_type`, line, how many stops. Then for each pattern `deltas` of
+   its stops, then for each `runs` of `pickup_type`, then for each `runs` of headsigns.
+5. Publishers: `u` count, each `text` source, `text` agency, `i` the day its timetable is from (days from 1970-01-01).
+   Lines: `u` count, `text` each. Headsigns: the same.
+6. Profiles: `u` count, each a `u` count and as many `i`: minutes from one departure to the next.
+7. Days: `u` count, each `runs` of weeks from base, 7 bits a week, the lowest Monday.
+8. Trips: `u` count, then `deltas` of pattern, of days, of the first departure (minutes, down, from noon less 12 hours on
+   the service day, so over 1,440 after midnight) and of profile.
+
+`transit_check.py` reads the packages and the release with code of its own and compares every departure of every stop on
+every day, both ways, and every cell with the country. One difference fails the build.
+
 ## NLS background map
 
 `mml.py` copies the National Land Survey's background-map vector tiles (docs/OPERATIONS.md). A release has one

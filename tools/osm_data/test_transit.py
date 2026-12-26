@@ -301,6 +301,13 @@ class TheCheck(Case):
     def test_nothing_planted(self):
         self.assertEqual(self.planted(), [])
 
+    def test_a_large_package_in_shares(self):
+        def change(head, publishers, stops, trips):
+            trips[0][7] &= ~(1 << 30)
+        with patch.object(transit_check, 'SHARE', 300):
+            self.assertEqual(self.planted(), [])
+            self.assertEqual(len(self.planted(change)), 3)  # each stop's departure, once
+
     def test_one_departure_missing(self):
         def change(head, publishers, stops, trips):
             t = trips[0]
@@ -359,6 +366,81 @@ class TheCheck(Case):
         path.write_bytes(body)
         with self.assertRaises(zlib.error):
             self.differences()
+
+
+class Hosting(Case):
+    def setUp(self):
+        super().setUp()
+        self.bucket = test_r2.Bucket()
+        clock = type('Clock', (), {'sleep': self.bucket.sleep, 'monotonic': lambda: self.bucket.clock})
+        for change in (patch.dict('os.environ', test_r2.ENV | {'RUNNER_TEMP': str(self.work.parent)}, clear=True), patch.object(r2, 'connect', self.bucket.open),
+                       patch.object(publish.urllib.request, 'urlopen', self.bucket.http), patch.object(publish, 'time', clock)):
+            change.start()
+            self.addCleanup(change.stop)
+        self.packages([('5', 0, '1111111', 'Ranta', run(7, 'A', 'B', 'C'))], [])
+        self.report = self.build()
+
+    def release(self, day):
+        """The same release under another day's name."""
+        folder = self.work.parent / f'r{day}'
+        shutil.copytree(self.work / 'release', folder)
+        (folder / 'report.json').write_text(json.dumps(self.report | {'release': f'202701{day:02}T040000Z'}))
+        (folder / 'cells-1.dat').write_bytes((folder / 'cells-1.dat').read_bytes()[:-1] + bytes([day]))
+        return folder
+
+    def command(self, *words):
+        with patch('sys.argv', ['transit.py', *map(str, words)]):
+            transit.main()
+
+    def live(self):
+        return json.loads(self.bucket.objects['polku-transit/current.json'][0])['release'][6:8], self.bucket.objects['polku-transit/live-1.dat'][0][-1]
+
+    def test_a_release_goes_live_and_an_earlier_one_comes_back(self):
+        self.command('publish', self.release(13))
+        self.command('publish', self.release(14))
+        self.assertEqual(self.live(), ('14', 14))
+        self.command('live', '20270113T040000Z')
+        self.assertEqual(self.live(), ('13', 13))
+        caching = {name.split('/')[-1]: headers['Cache-Control'] for name, (_, headers) in self.bucket.objects.items() if name.count('/') == 1}
+        self.assertEqual(caching, {'current.json': test_r2.POINTER, 'live-1.dat': test_r2.POINTER})
+
+    def test_the_next_build_reads_the_live_release(self):
+        self.assertIsNone(transit.last_release())
+        self.bucket.edge.clear()
+        self.command('publish', self.release(13))
+        self.bucket.edge.clear()
+        self.assertEqual(transit.opened(transit.last_release())['page'][0]['release'], self.report['release'])
+
+    def test_old_releases_go_and_the_live_one_stays(self):
+        for day in range(1, 11):
+            self.command('publish', self.release(day))
+        self.command('live', '20270104T040000Z')
+        releases = {name.split('/')[2][6:8] for name in self.bucket.objects if '/releases/' in name}
+        self.assertEqual(sorted(releases), ['04', '05', '06', '07', '08', '09', '10'])
+
+    def test_a_file_that_changes_on_its_way_doesnt_go_live(self):
+        self.command('publish', self.release(13))
+        folder, store = self.release(14), self.bucket.put
+
+        def damaged(key, query, headers, body):
+            answer = store(key, query, headers, body)
+            if key.endswith('/country.dat'):
+                kept = self.bucket.objects[key]
+                self.bucket.objects[key] = b'y' + kept[0][1:], kept[1]
+            return answer
+        with patch.object(self.bucket, 'put', damaged), self.assertRaises(SystemExit):
+            self.command('publish', folder)
+        self.assertEqual(self.live(), ('13', 13))
+
+    def test_nothing_is_written_without_the_operators_word(self):
+        with patch.dict('os.environ', {'OSM_ALLOW_PUBLISH': ''}), self.assertRaises(SystemExit):
+            self.command('publish', self.release(13))
+        self.assertEqual(self.bucket.objects, {})
+
+    def test_a_timetable_over_three_days_old_is_reported(self):
+        day = transit.number(TODAY)
+        report = {'day': TODAY.isoformat(), 'publishers': [{'source': 'Town', 'agency': 'Linja Oy', 'day': day - n} for n in (3, 4)]}
+        self.assertEqual(transit.stale(report), ['Town, Linja Oy: 4 days old'])
 
 
 if __name__ == '__main__':

@@ -1,0 +1,98 @@
+name: Polku timetables
+run-name: Timetables / ${{ github.event_name == 'pull_request' && 'test' || inputs.live && 'live' || 'update' }}
+
+# Finland's bus and tram timetables, every day: the publishers' packages read, joined and packed, compared with the
+# packages by transit_check.py, and only then uploaded to polku-transit on R2 and made live. A pull request builds and
+# compares the whole country and uploads nothing.
+on:
+  schedule:
+    - cron: '13 6 * * *' # after the publishers' own nightly packages
+  workflow_dispatch:
+    inputs:
+      live:
+        description: An earlier release to make live again, such as 20270113T061500Z, instead of a new build
+        type: string
+  pull_request:
+    paths: [tools/osm_data/transit*, tools/osm_data/test_transit.py, .github/workflows/transit-data.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('transit-data-pr-{0}', github.event.pull_request.number) || 'transit-data' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: ${{ !inputs.live }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install the dependencies, locked by hash
+        run: python -m pip install --require-hashes -r tools/osm_data/transit-requirements.txt
+      - name: Build from the publishers' packages
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+        run: |
+          last=$(python tools/osm_data/transit.py last)
+          echo "LAST=$last" >> "$GITHUB_ENV"
+          python tools/osm_data/transit.py build transit ${last:+--last "$last"}
+      - name: Compare every departure with the publishers' packages
+        run: |
+          python tools/osm_data/transit_check.py transit ${LAST:+--last "$LAST"} | tee check.txt
+          exit "${PIPESTATUS[0]}"
+      - name: The numbers
+        if: ${{ !cancelled() }}
+        run: |
+          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, pathlib
+          report = json.loads(pathlib.Path('transit/release/report.json').read_text())
+          print('### Timetables\n\n```json\n' + json.dumps({k: v for k, v in report.items() if k != 'publishers'}, indent=1, ensure_ascii=False) + '\n```')
+          print('\n### The comparison\n\n```\n' + pathlib.Path('check.txt').read_text()[-60_000:] + '```')
+          EOF
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: transit-release
+          path: transit/release/
+          retention-days: 3
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (needs.build.result == 'success' || inputs.live && needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: osm-data-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned R2 dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/r2-requirements.txt
+      - if: ${{ !inputs.live }}
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: transit-release
+          path: release
+      - name: Upload the release and make it live, or an earlier one live again
+        env:
+          LIVE: ${{ inputs.live }}
+          OSM_ALLOW_PUBLISH: 'true'
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$LIVE" ]; then python tools/osm_data/transit.py live "$LIVE"; else python tools/osm_data/transit.py publish release; fi
+      - name: Has a publisher kept its last timetable for over three days?
+        if: ${{ !inputs.live }}
+        run: python tools/osm_data/transit.py stale release

@@ -9,9 +9,11 @@ from urllib.error import HTTPError
 
 WORKFLOWS={'.github/workflows/osm-data.yml':('OSM data / ',{'build':'update','upload-existing':'update','resume-existing':'update','check':'health'}),
            '.github/workflows/routing-data.yml':('Routing data / ',{'initial':'routing-update','update':'routing-update','check':'routing-health'}),
-           '.github/workflows/turns-data.yml':('Turn files / ',{'update':'turns-update'})}
+           '.github/workflows/turns-data.yml':('Turn files / ',{'update':'turns-update'}),
+           '.github/workflows/transit-data.yml':('Timetables / ',{'update':'transit-update','live':'transit-update'})}
 TITLES={'update':'OSM data update failed','health':'OSM data health check failed','test':'OSM alert delivery test',
-        'routing-update':'Routing data update failed','routing-health':'Routing data health check failed','turns-update':'Turn files update failed'}
+        'routing-update':'Routing data update failed','routing-health':'Routing data health check failed','turns-update':'Turn files update failed',
+        'transit-update':'Timetables update failed'}
 
 
 def classify(event,repository,jobs=None):
@@ -52,7 +54,7 @@ def update_incident(api,repository,incident):
               +'The '+incident['operation']+' operation needs attention: '+incident['reason']+'.\n\n'
               +'Latest run: '+incident['url']+'\n\n'
               +'Open the failed job for diagnostics. A failed build or upload leaves the live release as it is; Polku promotes only a verified candidate. '
-              +('' if kind.startswith(('routing','turns')) else
+              +('' if kind.startswith(('routing','turns','transit')) else
                 'A health failure can affect users; Polku retains cached/Overpass fallback and explicit missing-data states. ')
               +'This issue updates on repeated failure and closes after the corresponding successful recovery. A healthy old release does not clear a failed update.')
         if issue:
