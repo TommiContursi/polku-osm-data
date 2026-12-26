@@ -21,7 +21,7 @@ ZOOMS = range(11, 15)
 LAYER = 'land'
 FILE = 'land.jsonl.gz'
 OUTLINE = Path(__file__).resolve().parents[2] / 'data/finland-land.geojson'  # Finland's border, to 100 m
-KEYS = ('natural', 'power', 'man_made', 'waterway', 'amenity', 'place', 'landuse', 'seamark:type', 'whitewater:section_grade', 'whitewater:rapid_grade')
+KEYS = ('natural', 'power', 'man_made', 'waterway', 'amenity', 'place', 'landuse', 'leisure', 'seamark:type', 'whitewater:section_grade', 'whitewater:rapid_grade')
 
 # A name's first zoom by how far its area reaches, metres; a point has no size, so its kind says
 REACH = [(5000, 11), (1200, 12)]

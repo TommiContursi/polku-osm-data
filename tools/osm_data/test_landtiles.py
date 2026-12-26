@@ -16,6 +16,7 @@ OSM = '''<?xml version='1.0' encoding='UTF-8'?><osm version="0.6">
 <node id="11" version="1" lat="62.1" lon="12.2"><tag k="power" v="tower"/></node>
 <node id="12" version="1" lat="62.1" lon="12.3"><tag k="man_made" v="mast"/><tag k="height" v="85.5 m"/></node>
 <node id="13" version="1" lat="62.1" lon="12.4"><tag k="natural" v="tree"/><tag k="name" v="An oak"/></node>
+<node id="14" version="1" lat="62.1" lon="12.5"><tag k="leisure" v="swimming_area"/><tag k="name" v="Badet"/></node>
 <way id="20" version="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/></way>
 <way id="21" version="1"><nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="5"/></way>
 <way id="22" version="1"><nd ref="1"/><nd ref="3"/><tag k="power" v="line"/><tag k="voltage" v="400000;110000"/></way>
@@ -93,9 +94,9 @@ class ExtractTest(unittest.TestCase):
             landtiles.extract(source, two)
             self.assertEqual(one.read_bytes(), two.read_bytes())
             rows = {(k, ref): made for k, ref, made in map(json.loads, gzip.open(one))}
-        self.assertEqual(set(rows), {('node', 10), ('node', 11), ('node', 12), ('way', 22), ('way', 23), ('relation', 30)})
+        self.assertEqual(set(rows), {('node', 10), ('node', 11), ('node', 12), ('node', 14), ('way', 22), ('way', 23), ('relation', 30)})
         self.assertEqual(counts, {'cape Point': 1, 'mast Point': 1, 'parking MultiPolygon': 1, 'power LineString': 1, 'pylon Point': 1,
-                                  'wetland Point': 1})
+                                  'wetland Point': 1, 'written Point': 1})
         self.assertEqual(rows['node', 10][0]['properties'], {'kind': 'cape', 'name': 'Näset', 'name:fi': 'Niemi', 'label': True})
         label, = rows['relation', 30]
         self.assertEqual(label['properties'], {'kind': 'wetland', 'name': 'Stormyren', 'label': True, 'size': 2200})
