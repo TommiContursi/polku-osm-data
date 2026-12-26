@@ -26,6 +26,7 @@ WAY_TAGS = {'highway', 'sac_scale', 'mtb:scale', 'access', 'foot', 'bicycle', 'c
 LONG = 100_000  # metres: a longer route isn't whole in every tile
 TOLERANCE = 2  # metres a drawn line may leave the mapped one
 OWN = 1000  # metres of a trail's line that none of its stages has, for it to be a route beside them
+CLIMBING = 45 * 60  # seconds at most for all the climbs: the bundle has two hours, and took 35 minutes without them
 BESIDE = 60  # metres apart at most: the two ways of a stretch that's one-way each way
 SIDE = {'alternative', 'alternate', 'variant', 'excursion', 'approach', 'connection', 'link', 'detour', 'shortcut', 'access', 'spur'}
 GONE = {'proposed', 'disused', 'abandoned', 'construction', 'removed', 'closed'}
@@ -290,12 +291,12 @@ def _batch(pointer, routes):
 def climbed(pointer, routes, size=20):
     """climbs() of each route's lines in turn, worked out by several processes: the terrain is read over the network."""
     with ProcessPoolExecutor(2 * os.cpu_count(), mp_context=get_context('spawn')) as pool:  # (one that's killed is an error, not a wait for ever)
-        for part in pool.map(partial(_batch, pointer), (routes[i:i + size] for i in range(0, len(routes), size))):
+        for part in pool.map(partial(_batch, pointer), (routes[i:i + size] for i in range(0, len(routes), size)), timeout=CLIMBING):
             yield from part
 
 
 def climbs_of(terrain, routes):
-    """climbed()'s, up to where the terrain stops answering: a route without its climb is better than a week without routes."""
+    """climbed()'s, up to where the terrain stops answering or the time runs out: a route without its climb is better than a week without routes."""
     out = []
     try:
         for ups in climbed(terrain, routes) if terrain and routes else ():

@@ -129,7 +129,7 @@ class UphillTests(unittest.TestCase):
                 if isinstance(answers[-1], io.BytesIO):
                     self.assertEqual(uphill.Terrain.get('https://x'), b'x')
                 else:
-                    self.assertRaises(urllib.error.HTTPError, uphill.Terrain.get, 'https://x')
+                    self.assertRaisesRegex(OSError, '^https://x: HTTP Error 4', uphill.Terrain.get, 'https://x')
             self.assertEqual([c.args[0] for c in slept.call_args_list], waits)
 
     def test_from_the_terrain_copy_to_tiles(self):

@@ -51,7 +51,7 @@ class Terrain:
                     return response.read()
             except (OSError, http.client.HTTPException) as error:  # (URLError and timeouts are OSErrors)
                 if wait is None or getattr(error, 'code', 500) < 500 and error.code != 429:  # (429: asked too often, so later)
-                    raise
+                    raise OSError(f'{url}: {error}') from None  # (an HTTPError can't leave a worker process)
                 time.sleep(wait)
 
     def kept(self, cache, key, most, make):
