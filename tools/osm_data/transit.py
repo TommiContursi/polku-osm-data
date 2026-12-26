@@ -7,7 +7,9 @@ import argparse
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import date, datetime, timedelta, timezone
+from http.client import HTTPException
 import json
 import math
 import multiprocessing
@@ -44,8 +46,10 @@ SOURCES = {
     **{f'Matkahuolto {n}': f'https://minfoapi.matkahuolto.fi/gtfs/{n}/gtfs.zip' for n in ('036', '177', '198', '458')},
     'Fintraffic': 'https://mobility.mobility-database.fintraffic.fi/static/finland_gtfs.zip',
 }
-LEFT_OUT = re.compile('flixbus', re.IGNORECASE)  # agencies whose trips aren't open data
-WAITS = (0, 60, 300)  # seconds before each try of a download
+LEFT_OUT = re.compile('flix', re.IGNORECASE)  # agencies whose trips aren't open data
+WAITS = (0, 60, 300)  # seconds before each round of a host's downloads
+FETCHING = 900  # seconds for all the downloads: the build has a timetable for whoever is late
+PLACELESS = 0.01  # of a package's calls may be at a stop without a place
 NIGHTS = 2  # service days kept from before today: a trip can run past its day's second midnight
 SAME = 150  # m between two packages' places for one stop
 POLE = 40  # m: with a stop this near that has departures, one without any isn't kept
@@ -77,35 +81,35 @@ def monday(day):
 # Reading
 
 
-def fetch(name, url, target):
-    failure = None
-    for wait in WAITS:
-        time.sleep(wait)
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=120) as answer, \
-                    open(target, 'wb') as body:
-                shutil.copyfileobj(answer, body, 1 << 20)
-            require(zipfile.is_zipfile(target), 'not a zip file')
-            return
-        except (OSError, RuntimeError, ValueError) as error:
-            failure = error
-            print(f'{name}: {error}', flush=True)
-    target.unlink(missing_ok=True)
-    raise RuntimeError(f'no download: {failure}')
+def fetch(url, target, until):
+    """A package into target. What stopped it, or None."""
+    try:
+        require(time.monotonic() < until, 'no time left')
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as answer, open(target, 'wb') as body:
+            while piece := answer.read(1 << 20):
+                body.write(piece)
+                require(time.monotonic() < until, 'too slow')
+        require(zipfile.is_zipfile(target), 'not a zip file')
+    except (OSError, HTTPException, ValueError) as error:
+        target.unlink(missing_ok=True)
+        return f'no download: {type(error).__name__}: {error}'
 
 
 def fetch_all(folder):
-    """Every package into folder, one at a time from each host. {name: what stopped it}."""
-    hosts, failed = defaultdict(list), {}
+    """Every package into folder, one at a time from each host, and the ones that fail again after a wait. {name: what stopped it}."""
+    hosts, failed, until = defaultdict(list), {}, time.monotonic() + FETCHING
     for name, url in SOURCES.items():
         hosts[urlsplit(url).hostname].append((name, url))
 
     def one_host(packages):
-        for name, url in packages:
-            try:
-                fetch(name, url, folder / f'{name}.zip')
-            except RuntimeError as error:
-                failed[name] = str(error)
+        for wait in WAITS:
+            time.sleep(wait)
+            errors = {name: fetch(url, folder / f'{name}.zip', until) for name, url in packages}
+            packages = [(name, url) for name, url in packages if errors[name]]
+            if not packages:
+                return
+            print(*(f'{name}: {errors[name]}' for name, _ in packages), sep='\n', flush=True)
+        failed.update((name, errors[name]) for name, _ in packages)
     with ThreadPoolExecutor(len(hosts)) as threads:
         list(threads.map(one_host, hosts.values()))
     return failed
@@ -169,17 +173,21 @@ def read(package, today):
         FROM stops""")
     require(not db.execute('SELECT count(*) FROM frequencies SEMI JOIN ours USING (trip_id)').fetchone()[0],
             'trips that run at intervals (frequencies.txt)')
+    require(not db.execute('SELECT count(*) FROM trips JOIN routes USING (route_id) WHERE route_type IS NULL').fetchone()[0], 'trips of no known kind')
     db.execute("""
-        CREATE TABLE calls AS SELECT trip_id, stop_sequence::INT AS q, n, coalesce(pickup_type::INT, 0) AS pickup, nullif(trim(stop_headsign), '') AS sign,
+        CREATE TABLE calls AS SELECT trip_id, stop_sequence::INT AS q, CASE WHEN lat IS NOT NULL AND lon IS NOT NULL THEN n END AS n, name,
+            coalesce(pickup_type::INT, 0) AS pickup, nullif(trim(stop_headsign), '') AS sign,
             string_split(trim(coalesce(departure_time, arrival_time)), ':') AS t, t[1]::INT * 60 + t[2]::INT AS minute
-        FROM stop_times SEMI JOIN ours USING (trip_id) JOIN places USING (stop_id)""")
+        FROM stop_times SEMI JOIN ours USING (trip_id) LEFT JOIN places USING (stop_id)""")
+    placeless, every = db.execute('SELECT count(*) FILTER (n IS NULL), count(*) FROM calls').fetchone()
+    require(placeless <= PLACELESS * every, f'{placeless} of {every} calls at stops without a place')
     require(not db.execute('SELECT count(*) FROM calls WHERE minute IS NULL').fetchone()[0], 'a stop without a time')
     # one row for all the trips that differ by their days alone; a trip's last stop has no departure
     rows = db.execute("""
-        WITH ends AS (SELECT trip_id, max(q) AS last, arg_max(name, q) AS name FROM calls JOIN places USING (n) GROUP BY trip_id),
+        WITH ends AS (SELECT trip_id, max(q) AS last, coalesce(arg_max(name, q), '') AS name FROM calls GROUP BY trip_id),
         whole AS (SELECT any_value(service_id) AS service, any_value(line) AS line, any_value(kind) AS kind, any_value(agency) AS agency,
                 list(c.n ORDER BY q) AS ss, list(pickup ORDER BY q) AS ps, list(coalesce(c.sign, o.sign, ends.name) ORDER BY q) AS hs, list(minute ORDER BY q) AS ms
-            FROM calls c JOIN ends USING (trip_id) JOIN ours o USING (trip_id) WHERE q < last AND pickup <> 1 GROUP BY trip_id)
+            FROM calls c JOIN ends USING (trip_id) JOIN ours o USING (trip_id) WHERE q < last AND pickup <> 1 AND n IS NOT NULL GROUP BY trip_id)
         SELECT ss, ps, hs, line, kind, agency, ms, list(DISTINCT service) FROM whole GROUP BY ALL""").fetchall()
     trips = []
     for ss, ps, hs, line, kind, agency, ms, services in rows:
@@ -191,7 +199,7 @@ def read(package, today):
     stops = [tuple(row) for row in db.execute('SELECT name, code, platform, lat, lon FROM places ORDER BY n').fetchall()]
     running = {service for service, runs in days.items() if runs}
     called = {n for n, service, agency in db.execute('SELECT DISTINCT n, service_id, agency FROM calls JOIN ours USING (trip_id)').fetchall()
-              if service in running and not LEFT_OUT.search(agency)}
+              if n is not None and service in running and not LEFT_OUT.search(agency)}
     return stops, trips, called - {s for t in trips for s in t[0]}
 
 
@@ -211,11 +219,11 @@ def departures(trips, base):
     return {agency: {'base': number(base), 'departures': days} for agency, days in counts.items()}
 
 
-def shrunk(old, new, today):
-    """Under half of the departures it had for the same coming days?"""
+def shrunk(old, new, today, its=1):
+    """Under half of the departures it had for the same coming days? its: the part of them that no other operator has now."""
     span = range(number(today), number(today) + AHEAD)
     count = lambda entry: sum(entry['departures'][d - entry['base']] for d in span if 0 <= d - entry['base'] < len(entry['departures'])) if entry else 0
-    return count(new) < SHRUNK * count(old)
+    return count(new) < SHRUNK * its * count(old)
 
 
 def carried(last, source, agencies, today):
@@ -233,24 +241,45 @@ def carried(last, source, agencies, today):
     return places, [(tuple(used[s] for s in t[0]), *t[1:]) for t in kept], set()
 
 
+def taken(before, fresh):
+    """The (agency, line)s of a source that others have now: the agency has another name, or another operator drives. A
+    line is taken if at over half of its stops, by their names, an agency has it that didn't have it there before."""
+    calls = lambda stops, trips: {(t[5], plain(t[3]), stops[s][0]) for t in trips for s in t[0]}
+    had, now = calls(*before[:2]), calls(*fresh[:2])
+    new = defaultdict(set)
+    for agency, line, name in now - had:
+        new[line, name].add(agency)
+    stops, gone = Counter(), Counter()
+    for agency, line, name in had:
+        stops[agency, line] += 1
+        gone[agency, line] += bool(new[line, name] - {agency})
+    return {key for key, n in stops.items() if 2 * gone[key] > n}
+
+
 def settle(source, fresh, last, today):
     """What a source goes in with, as [(stops, trips, arrivals, {agency: its day})], and its report's entries. Its
     agencies that shrank keep their last timetable for a while, and all of them do if nothing came."""
     base = monday(today)
     old = {agency: entry for name, agency, entry in ((p['source'], p['agency'], p) for p in last['report']['publishers']) if name == source} if last else {}
+    before, others = carried(last, source, old, today) if old else ([], [], set()), set()
     if fresh is None:
-        require(old, f'{source}: no timetable today and none from before')
+        require(last, f'{source}: no timetable today and none from before')
         keep, parts, entries = set(old), [], {}
     else:
         stops, trips, arrivals = fresh
-        entries = departures(trips, base)
-        keep = {agency for agency, entry in old.items()
-                if number(today) - entry['day'] < TRUST and shrunk(entry, entries.get(agency), today)}
+        entries, others = departures(trips, base), taken(before, fresh)
+        every, its = Counter(), Counter()
+        for t in before[1]:
+            every[t[5]] += len(t[0]) * t[7].bit_count()
+            its[t[5]] += len(t[0]) * t[7].bit_count() * ((t[5], plain(t[3])) not in others)
+        keep = {agency for agency, entry in old.items() if number(today) - entry['day'] < TRUST
+                and shrunk(entry, entries.get(agency), today, its[agency] / every[agency] if every[agency] else 1)}
         trips = [t for t in trips if t[5] not in keep]
         entries = {agency: entry for agency, entry in entries.items() if agency not in keep}
         parts = [(stops, trips, arrivals, {agency: number(today) for agency in entries})]
     if keep:
-        parts.append((*carried(last, source, keep, today), {agency: old[agency]['day'] for agency in keep}))
+        kept = [t for t in before[1] if t[5] in keep and (t[5], plain(t[3])) not in others]
+        parts.append((before[0], kept, set(), {agency: old[agency]['day'] for agency in keep}))
     report = [{'source': source, 'agency': agency, 'day': number(today), **entry} for agency, entry in entries.items()]
     report += [{k: old[agency][k] for k in ('source', 'agency', 'day', 'base', 'departures')} for agency in keep]
     return parts, report
@@ -303,25 +332,26 @@ class Joined:
         return apart(self.places[ss[a]], self.places[ss[b]])
 
     def add(self, source, parts):
-        whole, new, votes = [], [], defaultdict(Counter)
+        whole, rest, near, new, votes = [], [], {}, [], defaultdict(Counter)
         for stops, trips, only_arrivals, days in parts:
             numbers = {s: self.stop(*stops[s]) for s in {s for t in trips for s in t[0]} | only_arrivals}
             publisher = {}
             for agency, day in days.items():
                 publisher[agency] = len(self.publishers)
                 self.publishers.append((source, agency, day))
-            around = {g: self.around(g) for g in numbers.values()} if self.lines else {}
+            near |= {g: self.around(g) for g in numbers.values()} if self.lines else {}
             self.arrivals += [numbers[s] for s in only_arrivals]
             for ss, ps, hs, line, kind, agency, ms, runs in trips:
                 ss = tuple(numbers[s] for s in ss)
-                left = self.missing(ss, line, agency, ms, runs, around, votes) if around else [runs] * len(ss)
                 whole.append((ss, ms, runs, line, agency))
-                self.report[source]['departures'] += len(ss) * runs.bit_count()
-                self.report[source]['kept'] += sum(m.bit_count() for m in left)
-                for days_left in set(left) - {0}:
-                    js = [j for j in range(len(ss)) if left[j] == days_left]
-                    new.append((tuple(ss[j] for j in js), tuple(ps[j] for j in js), tuple(hs[j] for j in js), line, kind, publisher[agency],
-                                tuple(ms[j] for j in js), days_left))
+                rest.append((ps, hs, kind, publisher[agency]))
+        for (ss, ms, runs, line, _), (ps, hs, kind, publisher), left in zip(whole, rest, self.missing(whole, near, votes)):
+            self.report[source]['departures'] += len(ss) * runs.bit_count()
+            self.report[source]['kept'] += sum(m.bit_count() for m in left)
+            for days_left in set(left) - {0}:
+                js = [j for j in range(len(ss)) if left[j] == days_left]
+                new.append((tuple(ss[j] for j in js), tuple(ps[j] for j in js), tuple(hs[j] for j in js), line, kind, publisher,
+                            tuple(ms[j] for j in js), days_left))
         for s, counts in votes.items():
             (best, most), = counts.most_common(1)
             if best != s and most >= 0.8 * counts.total():
@@ -333,7 +363,7 @@ class Joined:
         for ss, ms, runs, line, agency in whole:
             for j, s in enumerate(ss):
                 for key in {plain(line), '@' + plain(agency)}:
-                    lines[s, key].append((ms[j], len(self.whole), *self.way(ss, j)))
+                    lines[s, key].append((ms[j], len(self.whole), *self.way(ss, j), j))
             self.whole.append((ss, ms, runs))
         for place, entries in lines.items():
             self.lines[place] = sorted(self.lines.get(place, []) + entries)
@@ -341,42 +371,61 @@ class Joined:
             if s not in self.near[self.square(s)]:
                 self.near[self.square(s)].append(s)
 
-    def missing(self, ss, line, agency, ms, runs, around, votes):
-        """The days on which each of a trip's departures isn't there yet."""
+    def alike(self, ss, line, agency, ms, runs, around):
+        """The earlier trips that a trip can be: [(minutes between them, that trip, {a stop of this one's: that one's})]."""
         key, minutes = (plain(line), MINUTES) if plain(line) else ('@' + plain(agency), 0)
-        found = defaultdict(dict)  # {an earlier trip: {a stop of this one's: that one's stop}}
+        found = defaultdict(dict)  # {an earlier trip: {a stop of this one's: (that one's stop, which of its calls)}}
         for j, s in enumerate(ss):
             for g in around[s]:
                 entries = self.lines.get((g, key))
                 if not entries:
                     continue
                 dx, dy = self.way(ss, j)
-                for i in range(bisect_left(entries, (ms[j] - minutes,)), len(entries)):
-                    minute, trip, x, y = entries[i]
+                for n in range(bisect_left(entries, (ms[j] - minutes,)), len(entries)):
+                    minute, trip, x, y, i = entries[n]
                     if minute > ms[j] + minutes:
                         break
                     if self.whole[trip][2] & runs and (dx * x + dy * y > 0 or not (dx or dy) or not (x or y)):
-                        found[trip].setdefault(j, g)
-        left = [runs] * len(ss)
-        for trip, stops in sorted(found.items(), key=lambda item: -len(item[1])):
-            if len(stops) < min(3, len(ss)) or 2 * len(stops) < max(stops) - min(stops) + 1:
+                        found[trip].setdefault(j, (g, i))
+        likely = []
+        for trip, stops in found.items():
+            its_stops, its_minutes, _ = self.whole[trip]
+            off = sum(abs(its_minutes[i] - ms[j]) for j, (_, i) in stops.items()) / len(stops)
+            # (a trip with one or two departures here says little of itself: then at the same minute)
+            if len(stops) < min(3, len(ss)) or 2 * len(stops) < max(stops) - min(stops) + 1 or len(stops) < 3 and off:
                 continue
-            its_stops, its_minutes, its_runs = self.whole[trip]
-            days = its_runs & runs
             if len(stops) < len(ss):  # the same trip, so the same departure where its other timetable is some minutes off
                 times = defaultdict(list)
                 for i, (s, minute) in enumerate(zip(its_stops, its_minutes)):
                     times[s].append((minute, i))
                 for j in set(range(len(ss))) - set(stops):
                     dx, dy = self.way(ss, j)
-                    for off, i, g in sorted((abs(minute - ms[j]), i, g) for g in around[ss[j]] for minute, i in times.get(g, ())):
+                    for apart_by, i, g in sorted((abs(minute - ms[j]), i, g) for g in around[ss[j]] for minute, i in times.get(g, ())):
                         x, y = self.way(its_stops, i)
-                        if off <= DRIFT and dx * x + dy * y > 0:
-                            stops[j] = g
+                        if apart_by <= DRIFT and dx * x + dy * y > 0:
+                            stops[j] = g, i
                             break
-            for j, g in stops.items():
-                votes[ss[j]][g] += (left[j] & days).bit_count()
-                left[j] &= ~days
+            likely.append((off, trip, stops))
+        return likely
+
+    def missing(self, trips, around, votes):
+        """The days on which each departure of a source's trips isn't there yet. The nearest in time are the same first,
+        and an earlier departure is only one of the later package's a day: the bus right after it is another bus."""
+        left, claims = [[runs] * len(ss) for ss, _, runs, _, _ in trips], []
+        for n, (ss, ms, runs, line, agency) in enumerate(trips if around else ()):
+            claims += ((off, ms[0], self.whole[trip][1][0], n, trip, stops) for off, trip, stops in self.alike(ss, line, agency, ms, runs, around))
+        used = defaultdict(dict)  # {a call of an earlier trip: {the minute it is in the later package: days}}
+        for _, _, _, n, trip, stops in sorted(claims, key=lambda claim: claim[:5]):
+            ss, ms, runs, _, _ = trips[n]
+            for j, (g, i) in stops.items():
+                mine, days = used[trip, i], left[n][j] & self.whole[trip][2]
+                for minute, others in mine.items():
+                    if minute != ms[j]:
+                        days &= ~others
+                if days:
+                    mine[ms[j]] = mine.get(ms[j], 0) | days
+                    votes[ss[j]][g] += days.bit_count()
+                    left[n][j] &= ~days
         return left
 
     def country(self):
@@ -478,8 +527,25 @@ def try_read(package, today):
         return None, f'{type(error).__name__}: {error}'[:300]
 
 
-def build(work, last=None, today=None):
-    """work/release from the packages in work/packages, fetched if the folder isn't there; last: a release's folder."""
+def read_all(packages, today):
+    """{name: (its timetable, what stopped it)}. If one takes its process down, the ones without an answer are read again,
+    each in a process of its own."""
+    found, order = {}, sorted(packages, key=lambda package: -package.stat().st_size)  # the largest first, beside the small ones
+    for some in (order, *([package] for package in order)):
+        some = [package for package in some if package.stem not in found]
+        with ProcessPoolExecutor(3, multiprocessing.get_context('fork')) as pool:
+            try:
+                for name, job in [(package.stem, pool.submit(try_read, package, today)) for package in some]:
+                    found[name] = job.result()
+            except BrokenProcessPool:
+                if len(some) == 1:
+                    found[some[0].stem] = None, 'reading it ended the process'
+    return found
+
+
+def build(work, last=None, today=None, doubted=()):
+    """work/release from the packages in work/packages, fetched if the folder isn't there; last: a release's folder;
+    doubted: the sources that keep their last timetable, whatever came."""
     started, today = time.monotonic(), today or today_in_finland()
     packages, folder = work / 'packages', work / 'release'
     folder.mkdir(parents=True)
@@ -488,14 +554,14 @@ def build(work, last=None, today=None):
         packages.mkdir()
         failed = fetch_all(packages)
     before = opened(last) if last else None
-    there = [name for name in SOURCES if (packages / f'{name}.zip').exists()]
-    failed |= {name: 'no package' for name in SOURCES if name not in there and name not in failed}
-    with ProcessPoolExecutor(3, multiprocessing.get_context('fork')) as pool:  # the largest first, beside the small ones
-        reading = {name: pool.submit(try_read, packages / f'{name}.zip', today)
-                   for name in sorted(there, key=lambda n: -(packages / f'{n}.zip').stat().st_size)}
+    failed |= {name: 'the check doubted it' for name in doubted}
+    there = [packages / f'{name}.zip' for name in SOURCES if name not in failed and (packages / f'{name}.zip').exists()]
+    read = read_all(there, today)
     joined, publishers = Joined(), []
     for source in SOURCES:
-        fresh, error = reading.pop(source).result() if source in reading else (None, failed[source])
+        fresh, error = read.pop(source, (None, failed.get(source, 'no package')))
+        if fresh and before and not fresh[1]:
+            fresh, error = None, 'no departures in it'
         if error:
             failed[source] = error
             print(f'{source} keeps its last timetable: {error}', flush=True)
@@ -549,7 +615,7 @@ def upload(ftp, folder):
     release = report['release']
     require(publish.NAME.fullmatch(release), 'Unsafe release name')
     files = [{'path': f.name, 'bytes': f.stat().st_size, 'sha256': publish.digest_file(f)} for f in sorted(folder.iterdir()) if f.name != 'manifest.json']
-    raw = json.dumps({'schema': 1, 'release': release, 'day': report['day'], 'cells': LIVE, 'slot': SLOT, 'files': files}, separators=(',', ':')).encode()
+    raw = json.dumps({'schema': 1, 'release': release, 'day': report['day'], 'cells': LIVE, 'slot': SLOT, 'cut': f'{zlib.crc32(CUT.encode()):08x}', 'files': files}, separators=(',', ':')).encode()
     for entry in files:
         with open(folder / entry['path'], 'rb') as body:
             ftp.storbinary(f"STOR releases/{release}/{entry['path']}", body)
@@ -561,12 +627,15 @@ def upload(ftp, folder):
 
 def go_live(ftp, release):
     """A release that's on the host, today's or an earlier one, made the live one: its cells copied over the live file,
-    then current.json. A cells' page says which release it is of, so the moment between them does no harm."""
+    then current.json. A cells' page says which release it is of, so stopping between them does no harm: the cells' later
+    days are in that release's folder, and the next run sets both."""
     base = f'releases/{release}'
     require(publish.NAME.fullmatch(release), 'Unsafe release name')
     raw = publish.retrieve(ftp, f'{base}/manifest.json')
     manifest = json.loads(raw)
     require(manifest['release'] == release and (manifest['cells'], manifest['slot']) == (LIVE, SLOT), 'Another cut of the cells')
+    now = json.loads(publish.retrieve(ftp, 'current.json')) if 'current.json' in maintenance.children(ftp) else manifest
+    require(now['cells'] != LIVE or now['cut'] == manifest['cut'], 'Another cut needs another live name: who has the old cut reads the old name')
     files = {f['path']: f for f in manifest['files']}
     for name, entry in files.items():
         require(ftp.size(f'{base}/{name}') == entry['bytes'], f'{name} has another size')
@@ -593,9 +662,11 @@ def prune(ftp):
 
 
 def stale(report):
-    """The publishers whose timetable is over three days old."""
+    """The publishers whose timetable is over three days old, and the sources with nothing in theirs."""
     today = number(date.fromisoformat(report['day']))
-    return [f"{p['source']}, {p['agency']}: {today - p['day']} days old" for p in report['publishers'] if today - p['day'] > 3]
+    there = {p['source'] for p in report['publishers']}
+    return [f"{p['source']}, {p['agency']}: {today - p['day']} days old" for p in report['publishers'] if today - p['day'] > 3] + \
+        [f'{source}: no timetable' for source in report['order'] if source not in there]
 
 
 def main():
@@ -605,6 +676,7 @@ def main():
     making = commands.add_parser('build', help="work/release from the publishers' packages, which stay in work/packages")
     making.add_argument('work', type=Path)
     making.add_argument('--last', type=Path, help="the live release's folder")
+    making.add_argument('--doubts', type=Path, help="transit_check.py's list of the sources that keep their last timetable")
     sending = commands.add_parser('publish', help='upload a checked release and make it live')
     sending.add_argument('release', type=Path)
     back = commands.add_parser('live', help='make a release that is on the host the live one: how to go back')
@@ -619,7 +691,7 @@ def main():
         if args.command == 'last':
             print(last_release() or '')
         elif args.command == 'build':
-            build(args.work, args.last)
+            build(args.work, args.last, doubted=json.loads(args.doubts.read_text()) if args.doubts else ())
         elif args.command == 'cut':
             print(make_cut(args.release, args.size))
         elif args.command == 'stale':
@@ -629,6 +701,9 @@ def main():
             require(os.environ.get('OSM_ALLOW_PUBLISH') == 'true', 'Publication requires approved OSM_ALLOW_PUBLISH=true')
             with publish.connection(publish.settings(to_r2=True)) as ftp:
                 ftp.cwd('/' + FOLDER)
+                if args.command == 'publish' and 'current.json' in maintenance.children(ftp):
+                    now, new = json.loads(publish.retrieve(ftp, 'current.json'))['release'], json.loads((args.release / 'report.json').read_text())['release']
+                    require(now <= new, f'{now} is live, and newer than {new}')  # an old run started again; `live` goes back on purpose
                 go_live(ftp, args.name if args.command == 'live' else upload(ftp, args.release))
                 prune(ftp)
     except Exception as error:

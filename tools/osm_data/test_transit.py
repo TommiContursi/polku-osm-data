@@ -3,8 +3,10 @@ the build; and the check itself, with one mistake at a time put into a release i
 
 from contextlib import redirect_stdout
 from datetime import date, timedelta
+import http.client
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -137,6 +139,14 @@ class Building(Case):
         self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta')])
         self.assertEqual(self.differences(), [])
 
+    def test_a_stop_without_a_place_is_passed_over(self):
+        self.packages([('5', 0, '1111111', '', run(h, 'A', 'B', 'C', 'D')) for h in range(6, 8)], [], stops=STOPS | {'B': ('Koulu', '', '', '', ''), 'D': ('Ranta', '', '', '', '')})
+        with patch.object(transit, 'PLACELESS', 0.5):
+            self.build()
+        self.assertEqual(self.board('Silta'), [('6:06', '5', 'Ranta'), ('7:06', '5', 'Ranta')])  # (still not the trip's last)
+        self.assertEqual(self.board('Koulu'), [])
+        self.assertEqual(self.differences(), [])
+
     def test_a_page_reads_back_as_it_was(self):
         head = {'base': 20_000, 'made': 3, 'first': 3, 'last': 400, 'more': 0, 'release': '20270113T000000Z'}
         publishers = [('Town', 'Linja Oy', 20_003), ('Country', 'Ä & "Ö"', -1)]
@@ -192,6 +202,30 @@ class Joining(Case):
         self.assertEqual(self.differences(), [])
 
 
+    def test_a_second_bus_right_after_the_first_stays(self):
+        self.packages(self.TOWN, [('5', 0, '1111111', 'Ranta', [(s, f'7:{3 * i + late:02}') for i, s in enumerate('ABCD')]) for late in (1, 0)])
+        self.build()
+        self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta'), ('7:01', '5', 'Ranta')])
+        self.assertEqual(self.differences(), [])
+
+    def test_the_check_finds_a_second_bus_that_was_joined_away(self):
+        self.packages(self.TOWN, [('5', 0, '1111111', 'Ranta', [(s, f'7:{3 * i + late:02}') for i, s in enumerate('ABCD')]) for late in (0, 1)])
+        self.build()
+        head, publishers, stops, trips = self.country()
+        trips = [t for t in trips if t[6][0] != 421]
+        folder = self.work / 'release'
+        (folder / 'country.dat').write_bytes(transit_pack.pack(transit_pack.encode(head, publishers, stops, trips)))
+        transit.write_cells(folder, head, (publishers, stops, trips), transit_pack.Cells(transit.CUT))
+        self.assertRegex(self.differences()[0], 'fewer')
+
+    def test_a_coach_with_one_departure_here_and_a_town_lines_number(self):
+        self.packages(self.TOWN)
+        package(self.work / 'packages/Country.zip', [('5', 0, '1111111', 'Kaukana', [('A', '7:02'), ('K', '7:30')])], agencies=('Kaukoliikenne Oy',), stops=STOPS | {'K': ('Kaukana', '', '', LAT + .5, LON)})
+        self.build()
+        self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta'), ('7:02', '5', 'Kaukana')])
+        self.assertEqual(self.differences(), [])
+
+
 class Failing(Case):
     """A publisher whose package doesn't come, is broken or shrinks: the others go on, and its last timetable stays."""
     TOWN = [('5', 0, '1111111', 'Ranta', run(h, 'A', 'B', 'C')) for h in range(6, 20)]
@@ -244,6 +278,89 @@ class Failing(Case):
         self.assertEqual(self.board('Ranta', TODAY + timedelta(9), third), self.board('Ranta', TODAY))
         self.assertEqual([day - transit.number(TODAY) for source, _, day in self.country(third)[1] if source == 'Country'], [0])
         self.assertEqual(self.differences(self.next / 'release', third), [])
+
+    def test_an_empty_package_isnt_believed(self):
+        last = self.last
+        for days in (1, 8, 15):
+            work = self.work.with_name(f'day{days}')
+            self.packages(self.TOWN, [], work=work)
+            report = self.build(last, TODAY + timedelta(days), work)
+            self.assertEqual(len(self.board('Ranta', TODAY + timedelta(days), work)), 14)
+            self.assertEqual(self.differences(last, work), [])
+            last = work / 'release'
+        self.assertEqual(transit.stale(report), ['Country, Linja Oy: 15 days old'])
+
+    def test_a_timetable_that_ran_out_is_told_and_stops_nobody(self):
+        last, ends = self.last, (date(2027, 3, 31) - TODAY).days
+        for days in (ends, ends + 3, ends + 4):
+            work = self.work.with_name(f'day{days}')
+            package(work / 'packages/Town.zip', self.TOWN, extra={'calendar.txt': [
+                'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date', *(f's{i},1,1,1,1,1,1,1,20270101,20270930' for i in range(14))]})
+            if days < ends + 4:
+                package(work / 'packages/Country.zip', self.COUNTRY)
+            report = self.build(last, TODAY + timedelta(days), work)
+            self.assertEqual(self.differences(last, work), [])
+            last = work / 'release'
+        self.assertIn('Country', '\n'.join(transit.stale(report)))
+        self.assertEqual(len(self.board('Tori', TODAY + timedelta(days), work)), 14)
+
+    def test_an_operator_with_a_new_name_shows_once(self):
+        self.packages(self.TOWN, work=self.next)
+        package(self.next / 'packages/Country.zip', self.COUNTRY, agencies=('Linja Ab',))
+        self.assertNotIn(('Country', 'Linja Oy'), self.tomorrow())
+        _, _, stops, trips = self.country(self.next)
+        self.assertEqual(sum(stops[s][0] == 'Ranta' for t in trips for s in t[0]), 14)
+        self.assertEqual(self.differences(self.last, self.next), [])
+
+    def test_a_line_that_another_operator_takes_over_isnt_kept_beside_it(self):
+        self.packages(self.TOWN, work=self.next)
+        later = [('90', 0, '1111111', 'Asema', [(s, f'{h}:{20 + 3 * i}') for i, s in enumerate('CDE')]) for h in range(6, 20)]
+        package(self.next / 'packages/Country.zip', later, agencies=('Uusi Oy',))
+        self.tomorrow()
+        self.assertEqual({at.split(':')[1] for at, *_ in self.board('Ranta', TODAY + timedelta(1), self.next)}, {'23'})
+        self.assertEqual(self.differences(self.last, self.next), [])
+
+    def test_a_kept_timetable_that_an_earlier_package_has_again(self):
+        whole = [('5', 0, '1111111', 'Ranta', run(h, 'A', 'B', 'C', 'D')) for h in range(6, 20)]
+        first = self.work.with_name('first')
+        self.packages(whole[:10], whole + self.COUNTRY[:2], work=first)
+        self.build(None, TODAY, first)
+        self.packages(whole, work=self.next)
+        self.build(first / 'release', TODAY + timedelta(1), self.next)
+        self.assertEqual(self.differences(first / 'release', self.next), [])
+
+    def test_a_package_that_takes_its_process_down(self):
+        self.packages(self.TOWN, self.COUNTRY, work=self.next)
+        real = transit.read
+
+        def read(package, today):
+            return os._exit(137) if 'Country' in str(package) else real(package, today)
+        with patch.object(transit, 'read', read):
+            self.assertEqual(self.tomorrow(), {('Town', 'Linja Oy'): 1, ('Country', 'Linja Oy'): 0})
+        self.assertEqual(self.differences(self.last, self.next), [])
+
+    def test_a_host_that_is_down_takes_minutes_and_not_hours(self):
+        slept, many = [], {f'P{n}': f'https://one.example/{n}.zip' for n in range(16)}
+        with patch.object(transit, 'SOURCES', many), patch.object(transit.time, 'sleep', slept.append), \
+                patch.object(transit.urllib.request, 'urlopen', side_effect=http.client.IncompleteRead(b'')):
+            self.assertEqual(set(transit.fetch_all(self.work)), set(many))
+        self.assertLessEqual(sum(slept), 360)
+
+    def test_what_the_check_doubts_keeps_its_last_timetable(self):
+        self.packages(self.TOWN, self.COUNTRY, work=self.next)
+        self.tomorrow()
+        doubts = self.next / 'doubts.json'
+        (self.next / 'cut.txt').write_text(transit.CUT)
+        real = transit_check.package_trips
+        with patch.object(transit_check, 'package_trips', lambda path, *rest: 1 / 0 if 'Country' in str(path) else real(path, *rest)), \
+                patch('pathlib.Path.with_name', lambda path, name: self.next / 'cut.txt' if name == 'transit_cells.txt' else Path(path.parent, name)), \
+                patch('sys.argv', ['', str(self.next), '--last', str(self.last), '--doubts', str(doubts)]), self.assertRaises(SystemExit):
+            transit_check.main()
+        self.assertEqual(json.loads(doubts.read_text()), ['Country'])
+        shutil.rmtree(self.next / 'release')
+        transit.build(self.next, self.last, TODAY + timedelta(1), json.loads(doubts.read_text()))
+        self.assertEqual({(source, day - transit.number(TODAY)) for source, _, day in self.country(self.next)[1]}, {('Town', 1), ('Country', 0)})
+        self.assertEqual(self.differences(self.last, self.next), [])
 
     def test_the_first_build_needs_every_package(self):
         self.packages(self.TOWN, work=self.next)
@@ -314,6 +431,14 @@ class TheCheck(Case):
             for i in (0, 1, 2, 6):
                 t[i] = t[i][:-1]
         self.assertIn('missing', self.planted(change)[0])
+
+    def test_a_trip_two_minutes_after_the_same_lines(self):
+        shutil.rmtree(self.work / 'release')
+        self.packages([('5', 0, '1111100', 'Ranta', [(s, f'7:{3 * i + late:02}') for i, s in enumerate('ABCD')]) for late in (0, 2)], [])
+        self.build()
+        self.page = self.country()
+        self.assertEqual(self.planted(), [])
+        self.assertIn('missing', self.planted(lambda head, publishers, stops, trips: trips.remove(next(t for t in trips if t[6][0] == 422)))[0])
 
     def test_one_day_missing(self):
         def change(head, publishers, stops, trips):
@@ -399,6 +524,9 @@ class Hosting(Case):
         self.command('publish', self.release(13))
         self.command('publish', self.release(14))
         self.assertEqual(self.live(), ('14', 14))
+        with self.assertRaises(SystemExit):  # yesterday's run, started again
+            self.command('publish', self.work.parent / 'r13')
+        self.assertEqual(self.live(), ('14', 14))
         self.command('live', '20270113T040000Z')
         self.assertEqual(self.live(), ('13', 13))
         caching = {name.split('/')[-1]: headers['Cache-Control'] for name, (_, headers) in self.bucket.objects.items() if name.count('/') == 1}
@@ -432,6 +560,12 @@ class Hosting(Case):
             self.command('publish', folder)
         self.assertEqual(self.live(), ('13', 13))
 
+    def test_another_cut_needs_another_live_name(self):
+        self.command('publish', self.release(13))
+        with patch.object(transit, 'CUT', '0'), self.assertRaises(SystemExit):
+            self.command('publish', self.release(14))
+        self.assertEqual(self.live(), ('13', 13))
+
     def test_nothing_is_written_without_the_operators_word(self):
         with patch.dict('os.environ', {'OSM_ALLOW_PUBLISH': ''}), self.assertRaises(SystemExit):
             self.command('publish', self.release(13))
@@ -439,8 +573,8 @@ class Hosting(Case):
 
     def test_a_timetable_over_three_days_old_is_reported(self):
         day = transit.number(TODAY)
-        report = {'day': TODAY.isoformat(), 'publishers': [{'source': 'Town', 'agency': 'Linja Oy', 'day': day - n} for n in (3, 4)]}
-        self.assertEqual(transit.stale(report), ['Town, Linja Oy: 4 days old'])
+        report = {'day': TODAY.isoformat(), 'order': ['Town', 'Country'], 'publishers': [{'source': 'Town', 'agency': 'Linja Oy', 'day': day - n} for n in (3, 4)]}
+        self.assertEqual(transit.stale(report), ['Town, Linja Oy: 4 days old', 'Country: no timetable'])
 
 
 if __name__ == '__main__':

@@ -153,8 +153,8 @@ def service_days(archive, base, first):
 
 
 def mine(share, agency, line):
-    """Is a line in this share, (which, of how many), of a large package?"""
-    return zlib.crc32(f'{agency}|{line}'.encode()) % share[1] == share[0]
+    """Is a line, whoever drives it, in this share, (which, of how many), of a large package?"""
+    return zlib.crc32((letters(line) or '@' + letters(agency)).encode()) % share[1] == share[0]
 
 
 def package_trips(path, base, first, share):
@@ -165,7 +165,7 @@ def package_trips(path, base, first, share):
         only = next(iter(agencies.values())) if agencies else ''
         routes = {}
         for row in rows(archive, 'routes.txt'):
-            kind = int(row['route_type'])
+            kind = int(row['route_type'] or -1)
             if kind in (0, 3, 11) or 700 <= kind < 1000:
                 route = agencies.get(row.get('agency_id') or '', only), kind, (row.get('route_short_name') or '').strip()
                 if mine(share, route[0], route[2]):
@@ -174,7 +174,7 @@ def package_trips(path, base, first, share):
         trips = {row['trip_id']: (*routes[row['route_id']], days[row['service_id']], (row.get('trip_headsign') or '').strip())
                  for row in rows(archive, 'trips.txt') if row['route_id'] in routes and row['service_id'] in days}
         stops = {row['stop_id']: ((row.get('stop_name') or '').strip(), (row.get('stop_code') or '').strip(), (row.get('platform_code') or '').strip(),
-                                  float(row['stop_lat'] or 0), float(row['stop_lon'] or 0)) for row in rows(archive, 'stops.txt')}
+                                  float(row['stop_lat'] or 'nan'), float(row['stop_lon'] or 'nan')) for row in rows(archive, 'stops.txt')}
         calls = collections.defaultdict(list)
         with archive.open('stop_times.txt') as body:
             table = csv.reader(io.TextIOWrapper(body, 'utf-8-sig', newline=''))
@@ -185,15 +185,15 @@ def package_trips(path, base, first, share):
             for row in table:
                 if row and row[trip] in trips:
                     at = row[leaves] or row[comes]
-                    hour, minute, _ = at.split(':')
+                    hour, minute = at.split(':')[:2]
                     calls[row[trip]].append((int(row[order]), row[stop], int(hour) * 60 + int(minute),
                                              (row[pickup] if pickup is not None else '') or '0', (row[sign].strip() if sign is not None else '')))
     for trip, visited in calls.items():
         visited.sort()
         agency, kind, line, runs, headsign = trips[trip]
-        last = stops[visited[-1][1]][0]
+        last = next((stops[stop][0] for _, stop, *_ in reversed(visited) if stop in stops and stops[stop][0]), '')
         yield agency, kind, line, runs, [(stops[stop], minute, int(pickup), sign or headsign or last)
-                                         for _, stop, minute, pickup, sign in visited[:-1] if pickup != '1']
+                                         for _, stop, minute, pickup, sign in visited[:-1] if pickup != '1' and stop in stops and not math.isnan(stops[stop][3] + stops[stop][4])]
 
 
 # Comparing
@@ -215,6 +215,17 @@ def direction(places, k):
 
 def letters(text):
     return ''.join(c for c in text.lower() if c.isalnum())
+
+
+def tally(sets):
+    """[the days in at least one of these sets, in at least two, and so on]."""
+    levels = []
+    for days in sets:
+        for n, level in enumerate(levels):
+            levels[n], days = level | days, level & days
+        if days:
+            levels.append(days)
+    return levels
 
 
 HAVE = None
@@ -242,7 +253,15 @@ def index(release):
 
 
 def compare(job):
-    """One package against the release: (counts, differences)."""
+    """compare_package(), and what it stumbled on as a difference: (source, counts, differences)."""
+    try:
+        return compare_package(job)
+    except Exception as error:
+        return job[0], collections.Counter(), [f'{job[0]}: {type(error).__name__}: {error}']
+
+
+def compare_package(job):
+    """One package against the release: (source, counts, differences)."""
     source, path, base, first, order, skipped, share = job
     exact, own, by_line, squares, there = HAVE
     counts, wrong = collections.Counter(), []
@@ -257,6 +276,7 @@ def compare(job):
         return [spot for a in (-1, 0, 1) for b in (-1, 0, 1) for spot in squares.get((place[0] // 200 + a, place[1] // 200 + b), ())
                 if math.hypot(*metres(place, spot)) <= NEAR + 3]
     around, ours = {}, collections.defaultdict(int)
+    leaving, elsewhere = collections.defaultdict(lambda: collections.defaultdict(int)), set()  # {a place and a line: {minute: days}}
     for (agency, kind, line, calls), runs in folded.items():
         places = [keys.setdefault(call[0], kept_place(call[0])) for call in calls]
         left = []
@@ -272,11 +292,13 @@ def compare(job):
                         counts['at another package\'s stop'] += (days & its).bit_count()
                         days &= ~its
             left.append(days)
+        spots, name = [place[3:] for place in places], letters(line) or '@' + letters(agency)
         if not any(left):
+            for place, call in zip(spots, calls):
+                leaving[place, name][call[1]] |= runs
             continue
         # The ones that aren't there: another package's trip has them, one that shares three stops or is wholly in this one
-        spots, name = [place[3:] for place in places], letters(line) or '@' + letters(agency)
-        shared = collections.defaultdict(dict)
+        shared, drifted = collections.defaultdict(dict), [0] * len(calls)
         for k, place in enumerate(spots):
             if place not in around:
                 around[place] = beside(place)
@@ -287,31 +309,58 @@ def compare(job):
                     minute, number, (x, y) = entries[n]
                     if minute > calls[k][1] + FAR:
                         break
-                    if east * x + north * y >= 0 and there[number][0] & runs and order[there[number][2]] <= order[source]:
+                    if east * x + north * y >= 0 and there[number][0] & runs and order[there[number][2]] < order[source]:
                         off = abs(minute - calls[k][1])
                         if off < shared[number].get(k, 99):
                             shared[number][k] = off
         for number, stops in shared.items():
             days, size, _ = there[number]
-            if sum(off <= CLOSE for off in stops.values()) >= min(3, len(calls), size):
+            near = sum(off <= CLOSE for off in stops.values())
+            if near >= min(3, len(calls), size) and (near >= 3 or not any(off for off in stops.values() if off <= CLOSE)):
                 for k, off in stops.items():
                     counts['in another package' if off <= CLOSE else 'in another package, minutes off'] += (left[k] & days).bit_count()
+                    if off > CLOSE:
+                        drifted[k] |= left[k] & days
+                    elif left[k] & days:
+                        elsewhere.add((spots[k], name))
                     left[k] &= ~days
+        for k, place in enumerate(spots):
+            leaving[place, name][calls[k][1]] |= runs & ~drifted[k] & ~left[k]
         for k, days in enumerate(left):
             if days:
                 counts['missing'] += days.bit_count()
                 if len(wrong) < SHOWN:
                     wrong.append(f'missing: {source}, {agency}, line {line!r}, {places[k]}, {calls[k][1] // 60}:{calls[k][1] % 60:02}, {calls[k][3]!r}, '
                                  f'first on day {(days & -days).bit_length() - 1}')
+    # As many as there are: another package's one departure isn't two of these, minutes apart
+    for place, name in elsewhere:
+        its, here = sorted(leaving[place, name].items()), [entry for spot in around[place] for entry in by_line.get((spot, name), ())]
+        for i, (start, _) in enumerate(its):
+            for j in range(i + 1, len(its)):
+                end = its[j][0]
+                if end > start + 2 * CLOSE:
+                    break
+                many = tally(days for _, days in its[i:j + 1])
+                if len(many) < 2:
+                    continue
+                there_are = tally(there[number][0] for minute, number, _ in here
+                                  if start - CLOSE <= minute <= end + CLOSE and order[there[number][2]] <= order[source])
+                fewer = 0
+                for n, days in enumerate(many):
+                    fewer |= days & ~(there_are[n] if n < len(there_are) else 0)
+                if fewer:
+                    counts['fewer'] += fewer.bit_count()
+                    if len(wrong) < SHOWN:
+                        wrong.append(f'fewer: {source}, {name!r}, {place}, {start // 60}:{start % 60:02}-{end // 60}:{end % 60:02}, first on day {(fewer & -fewer).bit_length() - 1}')
     # and nothing in the release that the package doesn't have, at that stop or, where that's another package's, beside it
     extras = [(key, runs & ~ours.get(key, 0)) for key, runs in exact.items() if key[0] == source and key[1] not in skipped and mine(share, key[1], key[3])]
     extras = [(key, runs) for key, runs in extras if runs]
-    elsewhere = collections.defaultdict(list)
+    beside_it = collections.defaultdict(list)
     for (_, agency, kind, line, place, minute, pickup, sign), days in ours.items() if extras else ():
-        elsewhere[agency, kind, line, minute, pickup, sign].append((place[3:], days))
+        beside_it[agency, kind, line, minute, pickup, sign].append((place[3:], days))
     for key, runs in extras:
         _, agency, kind, line, place, minute, pickup, sign = key
-        for spot, days in elsewhere.get((agency, kind, line, minute, pickup, sign), ()):
+        for spot, days in beside_it.get((agency, kind, line, minute, pickup, sign), ()):
             if runs & days and math.hypot(*metres(place[3:], spot)) <= NEAR + 3:
                 runs &= ~days
         if runs:
@@ -404,8 +453,9 @@ def compare_cells(folder, release, cut, slot, margin):
     return wrong, {'cells': len(cells), 'largest_answer': largest, 'stops_in_a_cell': inside}
 
 
-def check(folder, packages, cut, last=None, today=None, slot=9600, margin=60):
-    """The differences, as sentences. last: the folder of the release before, for the publishers that kept theirs."""
+def check(folder, packages, cut, last=None, today=None, slot=9600, margin=60, doubts=None):
+    """The differences, as sentences. last: the folder of the release before, for the publishers that kept theirs.
+    doubts: a list that gets the sources to blame, if all of the differences are some package's."""
     global HAVE
     started = time.monotonic()
     report = json.loads((folder / 'report.json').read_text())
@@ -436,15 +486,19 @@ def check(folder, packages, cut, last=None, today=None, slot=9600, margin=60):
             shares = path.stat().st_size // SHARE + 1
             jobs += [(source, path, base, first, order, kept[source], (n, shares)) for n in range(shares)]
     jobs.sort(key=lambda job: -job[1].stat().st_size)
-    result = collections.defaultdict(collections.Counter)
+    result, blamed, others = collections.defaultdict(collections.Counter), set(), len(wrong)
     with multiprocessing.get_context('fork').Pool(4) as pool:
         for source, counts, differences in pool.imap_unordered(compare, jobs):
             result[source] += counts
             wrong += differences
+            if differences:
+                blamed.add(source)
     for source, counts in result.items():
         off = counts['in another package, minutes off']
         if off > FAR_SHARE * counts['departures']:
             wrong.append(f'{source}: {off} departures {CLOSE + 1} to {FAR} minutes off')
+            blamed.add(source)
+    of_packages = len(wrong) - others
     missing_source = sources - set(order)
     if missing_source:
         wrong.append(f'unknown sources: {missing_source}')
@@ -454,6 +508,8 @@ def check(folder, packages, cut, last=None, today=None, slot=9600, margin=60):
     wrong += differences
     if len({stop for *_, calls in trips for stop, *_ in calls}) != report['stops_with_departures']:
         wrong.append('another number of stops than in the report')
+    if doubts is not None and len(wrong) == of_packages:
+        doubts += sorted(blamed)
     totals = collections.Counter()
     for counts in result.values():
         totals.update(counts)
@@ -483,11 +539,30 @@ def compare_kept(release, last, kept, base, first):
     for key, days in now.items():
         if days & ~before.get(key, 0):
             wrong.append(f'not in the last release: {key}')
+    # What isn't there any more, another one has: the line at that stop, by its name, at about that minute, or at any if it
+    # is of the same source and hadn't the line there before (an operator's new name, or a line's new operator)
     alive = -1 << first
-    gone = sum((days & alive & ~now.get(key, 0)).bit_count() for key, days in before.items() if key[1] in kept[key[0]])
-    total = sum((days & alive).bit_count() for key, days in before.items() if key[1] in kept[key[0]])
-    print(f'Kept: {total} departures of the last release, {gone} of them not as they were')
-    if gone > 0.01 * total:  # (some may be in an earlier package again)
+    had = {(source, agency, letters(line), stop[0]) for source, agency, _, line, _, _, _, stop in before}
+    around, new = collections.defaultdict(list), set()
+    for publisher, kind, line, days, calls in release[3]:
+        source, agency, _ = release[1][publisher]
+        for stop, minute, _, _ in calls:
+            name = release[2][stop][0]
+            around[letters(line), name].append((minute, days))
+            if agency not in kept[source] and (source, agency, letters(line), name) not in had:
+                new.add((source, letters(line), name))
+    gone = total = 0
+    for (source, agency, kind, line, minute, pickup, sign, stop), days in before.items():
+        if agency in kept[source]:
+            total += (days & alive).bit_count()
+            left = days & alive & ~now.get((source, agency, kind, line, minute, pickup, sign, stop), 0)
+            if left and (source, letters(line), stop[0]) not in new:
+                for other, its in around[letters(line), stop[0]]:
+                    if abs(other - minute) <= FAR:
+                        left &= ~its
+                gone += left.bit_count()
+    print(f'Kept: {total} departures of the last release, {gone} of them gone')
+    if gone > 0.01 * total:
         wrong.append(f'{gone} of {total} kept departures are gone')
     return wrong[:SHOWN]
 
@@ -496,9 +571,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('work', type=Path, help='the folder with packages/ and release/')
     parser.add_argument('--last', type=Path, help="the last release's folder")
+    parser.add_argument('--doubts', type=Path, help='a file for the list of the sources to build again without, if that can help')
     args = parser.parse_args()
     cut = Path(__file__).with_name('transit_cells.txt').read_text().strip()
-    wrong = check(args.work / 'release', args.work / 'packages', cut, args.last)
+    doubts = []
+    wrong = check(args.work / 'release', args.work / 'packages', cut, args.last, doubts=doubts)
+    if args.doubts and doubts:
+        args.doubts.write_text(json.dumps(doubts, ensure_ascii=False))
     if wrong:
         sys.exit('\n'.join([f'{len(wrong)} differences', *wrong[:3 * SHOWN]]))
     print('Every departure is as its publisher has it')

@@ -400,7 +400,7 @@ names its release, its region and its style inside.
 
 `transit.py` makes them from the publishers' GTFS packages, the `SOURCES` in it: bus and tram departures (`route_type` 0,
 3, 11 and 700–999) from every stop in Finland, without a trip's last stop, `pickup_type` 1 and FlixBus. A trip that two
-packages have is taken from the first of them. A release in `polku-transit/releases/<release>/`:
+packages have is taken from the first of them, where one departure is one of the second's a day, the nearest in time. A release in `polku-transit/releases/<release>/`:
 
 - `country.dat`: a page with every stop.
 - `cells-1.dat`: the country cut into cells, a slot of `SLOT` (9,600) bytes for each: its page's length in two bytes
@@ -413,7 +413,7 @@ The live release is `current.json` (its manifest) and `live-1.dat` (its `cells-1
 
 **The cut** is `transit_cells.txt`, bits in hexadecimal: starting from the web map's whole square, 1 is a square cut in
 four (north-west, north-east, south-west, south-east, each at once followed by its own bits), 0 is a cell. Cells are
-numbered in that order.
+numbered in that order. Another cut needs another live name (`LIVE`), as readers have the cut with the name.
 
 **A page** is a zlib stream. Inside, `u` is a varint (7 bits at a time, the lowest first), `i` a zigzag varint, `text`
 a `u` length and UTF-8; `deltas` are `i`, each the difference from the one before, the first from 0; `runs` are a `u`
@@ -434,7 +434,8 @@ count and then pairs of `u`, a value and how many times:
    the service day, so over 1,440 after midnight) and of profile.
 
 `transit_check.py` reads the packages and the release with code of its own and compares every departure of every stop on
-every day, both ways, and every cell with the country. One difference fails the build.
+every day, both ways, and every cell with the country. It names the packages to doubt, for a second build where they keep
+their last timetable; one difference then fails the build.
 
 ## NLS background map
 

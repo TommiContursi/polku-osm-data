@@ -26,7 +26,7 @@ jobs:
   build:
     if: ${{ !inputs.live }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -45,8 +45,14 @@ jobs:
           python tools/osm_data/transit.py build transit ${last:+--last "$last"}
       - name: Compare every departure with the publishers' packages
         run: |
-          python tools/osm_data/transit_check.py transit ${LAST:+--last "$LAST"} | tee check.txt
-          exit "${PIPESTATUS[0]}"
+          set -o pipefail
+          check() { python tools/osm_data/transit_check.py transit ${LAST:+--last "$LAST"} --doubts transit/doubts.json 2>&1 | tee -a check.txt; }
+          check && exit
+          # what the check doubts keeps its last timetable, and the others go on: the release is compared whole again
+          if [ -z "$LAST" ] || [ ! -s transit/doubts.json ]; then exit 1; fi
+          mv transit/release transit/doubted
+          python tools/osm_data/transit.py build transit --last "$LAST" --doubts transit/doubts.json
+          check
       - name: The numbers
         if: ${{ !cancelled() }}
         run: |
