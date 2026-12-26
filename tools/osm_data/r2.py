@@ -11,9 +11,10 @@ TYPES = {'.json': 'application/json', '.txt': 'text/plain'}
 
 
 def headers(key):
-    """An object's type and caching by its name, which R2 keeps with it. A pointer stays at the edge for a minute."""
+    """An object's type and caching by its name, which R2 keeps with it. A pointer, and a live file that's written over,
+    stays at the edge for a minute."""
     return {'ContentType': TYPES.get(posixpath.splitext(key)[1], 'application/octet-stream'),
-            'CacheControl': 'public, max-age=0, s-maxage=60' if posixpath.basename(key) == 'current.json'
+            'CacheControl': 'public, max-age=0, s-maxage=60' if posixpath.basename(key) == 'current.json' or posixpath.basename(key).startswith('live-')
             else 'public, max-age=31536000, immutable'}
 
 

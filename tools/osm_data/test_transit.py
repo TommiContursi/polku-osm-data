@@ -1,0 +1,365 @@
+"""The timetables: small packages written here, read, joined, packed and compared by the check that shares no code with
+the build; and the check itself, with one mistake at a time put into a release it passed."""
+
+from contextlib import redirect_stdout
+from datetime import date, timedelta
+import io
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+import zlib
+
+from tools.osm_data import publish, r2, test_r2, transit, transit_check, transit_pack
+
+TODAY = date(2027, 1, 13)  # a Wednesday
+LAT, LON = 61.0, 25.0
+STOPS = {'A': ('Tori', '1001', '', LAT, LON), 'B': ('Koulu', '1002', '', LAT + .004, LON), 'C': ('Silta', '', '2', LAT + .008, LON),
+         'D': ('Ranta', '', '', LAT + .012, LON), 'E': ('Asema', '', '', LAT + .016, LON)}
+
+
+def package(path, trips, agencies=('Linja Oy',), stops=STOPS, dates=(), extra=None):
+    """A GTFS zip. trips: (line, agency's number, days of the week as '1111100', headsign, [(stop, 'H:MM'[, pickup_type])])."""
+    files = {'agency.txt': ['agency_id,agency_name', *(f'{i},"{name}"' for i, name in enumerate(agencies))],
+             'stops.txt': ['stop_id,stop_name,stop_code,platform_code,stop_lat,stop_lon', *(f'{key},"{n}",{c},{p},{la},{lo}' for key, (n, c, p, la, lo) in stops.items())],
+             'routes.txt': ['route_id,agency_id,route_short_name,route_type'], 'trips.txt': ['route_id,service_id,trip_id,trip_headsign'],
+             'calendar.txt': ['service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date'],
+             'calendar_dates.txt': ['service_id,date,exception_type', *dates],
+             'stop_times.txt': ['trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type']}
+    for i, (line, agency, week, sign, calls) in enumerate(trips):
+        files['routes.txt'].append(f'r{i},{agency},{line},3')
+        files['trips.txt'].append(f'r{i},s{i},t{i},"{sign}"')
+        files['calendar.txt'].append(f's{i},{",".join(week)},20270101,20270331')
+        for q, (stop, at, *pickup) in enumerate(calls):
+            files['stop_times.txt'].append(f't{i},{at}:30,{at}:30,{stop},{q * 5},{pickup[0] if pickup else ""}')
+    files |= extra or {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, 'w') as archive:
+        for name, lines in files.items():
+            archive.writestr(name, '\n'.join(lines) + '\n')
+
+
+def run(hour, *stops, step=3):
+    return [(s, f'{hour}:{step * i:02}') for i, s in enumerate(stops)]
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name) / 'today'
+        self.sources = patch.object(transit, 'SOURCES', {'Town': 'https://town.example/a.zip', 'Country': 'https://country.example/b.zip'})
+        # four cells across the test's stops, and the rest of the world in the others
+        for change in (self.sources, patch.object(transit, 'CUT', self.cut())):
+            change.start()
+            self.addCleanup(change.stop)
+        out = redirect_stdout(io.StringIO())
+        out.__enter__()
+        self.addCleanup(out.__exit__, None, None, None)
+
+    @staticmethod
+    def cut(depth=14):
+        """Squares cut in four on the way to the test's stops."""
+        x, y, _ = transit_pack.square(LAT + .006, LON)
+
+        def bits(z, i, j):
+            if z < depth and (int(x * 2**z), int(y * 2**z)) == (i, j):
+                return '1' + ''.join(bits(z + 1, 2 * i + n % 2, 2 * j + n // 2) for n in range(4))
+            return '0'
+        text = bits(0, 0, 0)
+        text += '0' * (-len(text) % 4)
+        return f'{int("1" + text, 2):x}'[1:]
+
+    def packages(self, town, country=None, work=None, **options):
+        folder = (work or self.work) / 'packages'
+        package(folder / 'Town.zip', town, **options)
+        if country is not None:
+            package(folder / 'Country.zip', country)
+
+    def build(self, last=None, today=TODAY, work=None):
+        return transit.build(work or self.work, last, today)
+
+    def differences(self, last=None, work=None):
+        work = work or self.work
+        return transit_check.check(work / 'release', work / 'packages', transit.CUT, last, slot=transit.SLOT)
+
+    def country(self, work=None):
+        return transit_pack.decode(zlib.decompress(((work or self.work) / 'release/country.dat').read_bytes()))
+
+    def board(self, stop, day=TODAY, work=None):
+        """A stop's departures as a person reads them: [(time, line, headsign)]."""
+        head, _, stops, trips = self.country(work)
+        bit = transit.number(day) - head['base']
+        return sorted({(f'{ms[j] // 60}:{ms[j] % 60:02}', line, hs[j]) for ss, _, hs, line, _, _, ms, days in trips
+                       for j, s in enumerate(ss) if stops[s][0] == stop and days >> bit & 1})
+
+
+class Building(Case):
+    def test_a_stops_departures(self):
+        self.packages([('5', 0, '1111100', 'Ranta', run(7, 'A', 'B', 'C', 'D')), ('5', 0, '0000011', 'Ranta', run(9, 'A', 'B', 'C', 'D'))],
+                      [('', 0, '1111111', '', run(12, 'C', 'D', 'E'))])
+        report = self.build()
+        self.assertEqual(self.board('Koulu'), [('7:03', '5', 'Ranta')])
+        self.assertEqual(self.board('Koulu', date(2027, 1, 16)), [('9:03', '5', 'Ranta')])
+        self.assertEqual(self.board('Silta'), [('12:00', '', 'Asema'), ('7:06', '5', 'Ranta')])  # (no headsign: where it ends)
+        self.assertEqual(self.board('Asema'), [])  # a trip's last stop has no departure
+        self.assertEqual((report['stops'], report['stops_with_departures']), (5, 4))
+        self.assertEqual(self.differences(), [])
+
+    def test_days_added_and_taken_away(self):
+        self.packages([('5', 0, '1111100', 'Ranta', run(7, 'A', 'B', 'C'))], [], dates=['s0,20270113,2', 's0,20270117,1'])
+        self.build()
+        self.assertEqual(self.board('Tori'), [])
+        self.assertEqual(self.board('Tori', date(2027, 1, 17)), [('7:00', '5', 'Ranta')])
+        self.assertEqual(self.differences(), [])
+
+    def test_the_night_before_is_there(self):
+        self.packages([('N', 0, '0100000', 'Ranta', [('A', '23:50'), ('B', '24:10'), ('C', '25:00')])], [])
+        self.build()  # on Wednesday, Tuesday's night bus still runs
+        self.assertEqual(self.board('Koulu', date(2027, 1, 12)), [('24:10', 'N', 'Ranta')])
+        self.assertEqual(self.differences(), [])
+
+    def test_only_letting_off_isnt_a_departure_and_on_request_is_kept(self):
+        self.packages([('5', 0, '1111111', 'Ranta', [('A', '7:00', 0), ('B', '7:05', 1), ('C', '7:10', 2), ('D', '7:15', 0)])], [])
+        self.build()
+        _, _, stops, trips = self.country()
+        self.assertEqual(self.board('Koulu'), [])
+        self.assertIn('Koulu', [s[0] for s in stops])  # the buses do stop there
+        self.assertEqual({p for t in trips for p in t[1]}, {0, 2})
+        self.assertEqual(self.differences(), [])
+
+    def test_flixbus_is_left_out(self):
+        self.packages([('5', 0, '1111111', 'Ranta', run(7, 'A', 'B', 'C')), ('1', 1, '1111111', 'Oulu', run(8, 'A', 'B', 'C'))], [], agencies=('Linja Oy', 'FlixBus Finland Oy'))
+        self.build()
+        self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta')])
+        self.assertEqual(self.differences(), [])
+
+    def test_a_page_reads_back_as_it_was(self):
+        head = {'base': 20_000, 'made': 3, 'first': 3, 'last': 400, 'more': 0, 'release': '20270113T000000Z'}
+        publishers = [('Town', 'Linja Oy', 20_003), ('Country', 'Ä & "Ö"', -1)]
+        stops = [('Tori', 'E1', '2', 3_050_000, 625_000), ('Ranta', '', '', 2_990_000, 480_000), ('Tori', '', '', 3_500_000, 760_000)]
+        trips = [((0, 1, 0), (0, 2, 0), ('X', 'X', 'Y'), '5K', 3, 0, (1439, 1440, 2900), 1 << 400 | 5), ((2,), (3,), ('',), '', 0, 1, (0,), 8)]
+        got_head, got_publishers, got_stops, got_trips = transit_pack.decode(transit_pack.encode(head, publishers, stops, trips))
+        self.assertEqual(got_head, head)
+        named = lambda pubs, places, them: {(tuple(places[s] for s in t[0]), *t[1:5], pubs[t[5]], *t[6:]) for t in them}
+        self.assertEqual(named(got_publishers, got_stops, got_trips), named(publishers, stops, trips))
+        self.assertEqual(sorted(got_stops), sorted(stops))
+
+
+class Joining(Case):
+    TOWN = [('5', 0, '1111111', 'Ranta', run(7, 'A', 'B', 'C', 'D'))]
+
+    def test_the_same_trip_from_two_publishers_shows_once(self):
+        moved = {k: (*v[:3], v[3] + .0002, v[4] + .0004) for k, v in STOPS.items()}  # 30 m away, another package's place
+        self.packages(self.TOWN, [])
+        package(self.work / 'packages/Country.zip', [('5', 0, '1111111', 'Ranta', [('A', '7:01'), ('B', '7:03'), ('C', '7:06'), ('D', '7:09'), ('E', '7:20')])], stops=moved)
+        self.build()
+        self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta')])
+        self.assertEqual(self.board('Ranta'), [('7:09', '5', 'Ranta')])  # where only the second goes on
+        self.assertEqual(sorted(s[0] for s in self.country()[2]), ['Asema', 'Koulu', 'Ranta', 'Silta', 'Tori'])  # each stop once
+        self.assertEqual(self.differences(), [])
+
+    def test_a_coach_with_a_town_lines_number_isnt_that_line(self):
+        far = STOPS | {'K': ('Kuusamo', '', '', LAT + .3, LON)}
+        self.packages(self.TOWN, [])
+        package(self.work / 'packages/Country.zip', [('5', 0, '1111111', 'Kuusamo', [('A', '7:01'), ('K', '9:00'), ('E', '11:00'), ('B', '12:00')])], stops=far)
+        self.build()
+        self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta'), ('7:01', '5', 'Kuusamo')])
+        self.assertEqual(self.differences(), [])
+
+    def test_the_other_way_at_the_same_time_isnt_the_same_trip(self):
+        self.packages(self.TOWN, [('5', 0, '1111111', 'Tori', [('D', '6:59'), ('C', '7:02'), ('B', '7:05'), ('A', '7:08')])])
+        self.build()
+        self.assertEqual(self.board('Silta'), [('7:02', '5', 'Tori'), ('7:06', '5', 'Ranta')])
+        self.assertEqual(self.differences(), [])
+
+    def test_only_on_the_days_both_have_it(self):
+        self.packages([('5', 0, '1111100', 'Ranta', run(7, 'A', 'B', 'C', 'D'))], self.TOWN)
+        self.build()
+        self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta')])
+        self.assertEqual(self.board('Tori', date(2027, 1, 16)), [('7:00', '5', 'Ranta')])
+        _, publishers, _, trips = self.country()
+        self.assertEqual({(publishers[t[5]][0], (t[7] >> 14 & 127)) for t in trips}, {('Town', 31), ('Country', 96)})
+        self.assertEqual(self.differences(), [])
+
+    def test_without_a_lines_name_the_operator_tells(self):
+        self.packages(self.TOWN, [('', 0, '1111111', 'Ranta', run(7, 'A', 'B', 'C', 'D')), ('', 0, '1111111', 'Ranta', run(8, 'A', 'B', 'C', 'D'))])
+        self.build()
+        self.assertEqual(self.board('Tori'), [('7:00', '5', 'Ranta'), ('8:00', '', 'Ranta')])
+        self.assertEqual(self.differences(), [])
+
+
+class Failing(Case):
+    """A publisher whose package doesn't come, is broken or shrinks: the others go on, and its last timetable stays."""
+    TOWN = [('5', 0, '1111111', 'Ranta', run(h, 'A', 'B', 'C')) for h in range(6, 20)]
+    COUNTRY = [('90', 0, '1111111', 'Asema', run(h, 'C', 'D', 'E')) for h in range(6, 20)]
+
+    def setUp(self):
+        super().setUp()
+        self.packages(self.TOWN, self.COUNTRY)
+        self.build()
+        self.next = self.work.with_name('next')
+        self.last = self.work / 'release'
+
+    def tomorrow(self, days=1):
+        self.build(self.last, TODAY + timedelta(days), self.next)
+        return {(source, agency): day - transit.number(TODAY) for source, agency, day in self.country(self.next)[1]}
+
+    def test_no_package(self):
+        self.packages(self.TOWN, work=self.next)
+        self.assertEqual(self.tomorrow(), {('Town', 'Linja Oy'): 1, ('Country', 'Linja Oy'): 0})
+        self.assertEqual(len(self.board('Ranta', TODAY + timedelta(1), self.next)), 14)
+        self.assertEqual(self.differences(self.last, self.next), [])
+
+    def test_a_broken_package(self):
+        for body in (b'<html>', (self.work / 'packages/Country.zip').read_bytes()[:900]):
+            with self.subTest(body[:5]):
+                shutil.rmtree(self.next, ignore_errors=True)
+                self.packages(self.TOWN, work=self.next)
+                (self.next / 'packages/Country.zip').write_bytes(body)
+                self.assertEqual(self.tomorrow()['Country', 'Linja Oy'], 0)
+                self.assertEqual(self.differences(self.last, self.next), [])
+
+    def test_a_package_with_no_timetable_in_it(self):
+        self.packages(self.TOWN, self.COUNTRY[:2], work=self.next)
+        self.assertEqual(self.tomorrow()['Country', 'Linja Oy'], 0)
+        self.assertEqual(len(self.board('Ranta', TODAY + timedelta(1), self.next)), 14)
+        self.assertEqual(self.differences(self.last, self.next), [])
+
+    def test_a_smaller_timetable_is_believed_after_a_week(self):
+        self.packages(self.TOWN, self.COUNTRY[:2], work=self.next)
+        self.assertEqual(self.tomorrow(7)['Country', 'Linja Oy'], 7)
+        self.assertEqual(len(self.board('Ranta', TODAY + timedelta(7), self.next)), 2)
+        self.assertEqual(self.differences(self.last, self.next), [])
+
+    def test_kept_from_a_release_that_kept_it_too(self):
+        self.packages(self.TOWN, work=self.next)
+        self.tomorrow()
+        third = self.work.with_name('third')
+        self.packages(self.TOWN, work=third)
+        self.build(self.next / 'release', TODAY + timedelta(9), third)
+        self.assertEqual(self.board('Ranta', TODAY + timedelta(9), third), self.board('Ranta', TODAY))
+        self.assertEqual([day - transit.number(TODAY) for source, _, day in self.country(third)[1] if source == 'Country'], [0])
+        self.assertEqual(self.differences(self.next / 'release', third), [])
+
+    def test_the_first_build_needs_every_package(self):
+        self.packages(self.TOWN, work=self.next)
+        with self.assertRaisesRegex(ValueError, 'Country: no timetable'):
+            self.build(None, TODAY, self.next)
+
+    def test_trips_at_intervals_are_refused(self):
+        self.packages(self.TOWN, work=self.next)
+        package(self.next / 'packages/Country.zip', self.COUNTRY, extra={'frequencies.txt': ['trip_id,start_time,end_time,headway_secs', 't0,6:00:00,9:00:00,600']})
+        self.assertEqual(self.tomorrow()['Country', 'Linja Oy'], 0)
+
+
+class Cells(Case):
+    def test_a_full_cell_goes_on_in_the_next_file(self):
+        signs = [f'{n * 7919 % 100_003:05}' for n in range(400)]
+        trips = [('5', 0, ''.join('01'[n >> i & 1] for i in range(7)), signs[n], run(6 + n % 14, 'A', 'B', 'C', step=1 + n % 17)) for n in range(1, 120)]
+        dates = [f's{n},202702{(n * 5 + d) % 28 + 1:02},{1 + d % 2}' for n in range(119) for d in range(6)]
+        self.packages(trips, [], dates=dates)
+        size = self.build()['largest_page']
+        shutil.rmtree(self.work / 'release')
+        with patch.object(transit, 'SLOT', size * 2 // 3):
+            report = self.build()
+            self.assertGreater(report['cells_in_parts'], 0)
+            self.assertGreater(report['fewest_days_first'], 1)
+            self.assertEqual(self.differences(), [])
+
+    def test_a_places_cell_has_the_stops_round_it(self):
+        cells = transit_pack.Cells(self.cut())
+        lat, lon = STOPS['B'][3:]
+        members = cells.members([('B', (lat, lon))], transit.MARGIN)
+        for east, north in ((0, 0), (50, 0), (-50, 0), (0, 50), (0, -50)):
+            self.assertIn('B', members[cells.of(lat + north / 111_320, lon + east / 54_000)])
+        self.assertLess(sum(map(len, members)), 5)
+
+
+class TheCheck(Case):
+    """The check finds each mistake on its own: a release it passed, with one thing changed."""
+
+    def setUp(self):
+        super().setUp()
+        self.packages([('5', 0, '1111100', 'Ranta', run(h, 'A', 'B', 'C', 'D')) for h in range(6, 12)], [('90', 0, '1111111', 'Asema', run(14, 'C', 'D', 'E'))])
+        self.build()
+        self.page = self.country()
+
+    def planted(self, change=lambda head, publishers, stops, trips: None, cells=True):
+        head, publishers, stops, trips = self.page
+        head, publishers, stops, trips = dict(head), list(publishers), list(stops), [list(t) for t in trips]
+        change(head, publishers, stops, trips)
+        folder, trips = self.work / 'release', [tuple(t) for t in trips]
+        (folder / 'country.dat').write_bytes(transit_pack.pack(transit_pack.encode(head, publishers, stops, trips)))
+        if cells:
+            transit.write_cells(folder, head, (publishers, stops, trips), transit_pack.Cells(transit.CUT))
+        return self.differences()
+
+    def test_nothing_planted(self):
+        self.assertEqual(self.planted(), [])
+
+    def test_one_departure_missing(self):
+        def change(head, publishers, stops, trips):
+            t = trips[0]
+            for i in (0, 1, 2, 6):
+                t[i] = t[i][:-1]
+        self.assertIn('missing', self.planted(change)[0])
+
+    def test_one_day_missing(self):
+        def change(head, publishers, stops, trips):
+            trips[0][7] &= ~(1 << 30)
+        self.assertRegex(self.planted(change)[0], 'missing.*day 30')
+
+    def test_one_day_more(self):
+        def change(head, publishers, stops, trips):
+            trips[0][7] |= 1 << 5 | 1 << 12
+        self.assertIn('extra', self.planted(change)[0])
+
+    def test_one_trip_more(self):
+        self.assertIn('extra', self.planted(lambda head, publishers, stops, trips: trips.append([*trips[0][:6], tuple(m + 200 for m in trips[0][6]), trips[0][7]]))[0])
+
+    def test_one_minute_off(self):
+        def change(head, publishers, stops, trips):
+            ms = trips[0][6]
+            trips[0][6] = (ms[0], ms[1] + 1, *ms[2:])
+        found = self.planted(change)
+        self.assertTrue(any('extra' in line for line in found), found)
+
+    def test_another_headsign(self):
+        def change(head, publishers, stops, trips):
+            trips[0][2] = ('Tori',) * len(trips[0][2])
+        self.assertTrue(self.planted(change))
+
+    def test_another_stops_departures(self):
+        def change(head, publishers, stops, trips):
+            stops[0], stops[1] = stops[1], stops[0]
+        self.assertTrue(self.planted(change))
+
+    def test_another_day_of_the_data(self):
+        def change(head, publishers, stops, trips):
+            publishers[0] = (*publishers[0][:2], publishers[0][2] - 1)
+        self.assertIn('another day', self.planted(change)[0])
+
+    def test_a_cell_that_differs_from_the_country(self):
+        def change(head, publishers, stops, trips):
+            trips.pop(0)
+        self.planted(change)
+        head, publishers, stops, trips = self.page
+        (self.work / 'release/country.dat').write_bytes(transit_pack.pack(transit_pack.encode(head, publishers, stops, trips)))
+        found = self.differences()
+        self.assertTrue(found and all(line.startswith('cell') for line in found), found)
+
+    def test_a_damaged_cell(self):
+        path = self.work / 'release/cells-1.dat'
+        body = bytearray(path.read_bytes())
+        body[next(i for i, b in enumerate(body) if b) + 40] ^= 1
+        path.write_bytes(body)
+        with self.assertRaises(zlib.error):
+            self.differences()
+
+
+if __name__ == '__main__':
+    unittest.main()
