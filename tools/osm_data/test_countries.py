@@ -38,7 +38,7 @@ class CountryTests(unittest.TestCase):
             p=root/country;p.mkdir();paths.append(p)
             files={'ways.pmtiles':b'fixture archive', 'LICENSE.txt':b'OpenStreetMap ODbL',
                    'identities.jsonl.gz':gzip.compress(json.dumps(['way',10,('b' if conflict and i==1 else 'a')*64]).encode()+b'\n',mtime=0)}
-            zooms={'ways':14,'lit':13,'trails':13,'winter':12,'hazards':11,'barriers':11,'places':12,'inspection':14,'wetlands':12,'points':12,'districts':12}
+            zooms={'ways':14,'lit':13,'trails':13,'winter':12,'hazards':11,'barriers':11,'places':12,'inspection':14,'wetlands':12,'points':12,'eateries':12,'districts':12}
             if nls==country:zooms['nls']=12
             files['trails.pmtiles']=trails_archive()  # (the bundle makes the trail tiles from it)
             files['lit.pmtiles']=trails_archive([way(7,{'highway':'footway','lit':'yes'},[[0.09,0.10],[0.11,0.10]])])  # (and the lit tiles)
