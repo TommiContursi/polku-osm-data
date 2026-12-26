@@ -322,9 +322,11 @@ class Joined:
         return int(self.places[s][0] // 0.002), int(self.places[s][1] // 0.005)  # over SAME metres each way up to 73° N
 
     def around(self, s):
+        """The earlier stops within SAME metres, the nearest first."""
         i, j = self.square(s)
-        return [g for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1) for g in self.near.get((a, b), ())
-                if math.hypot(*apart(self.places[s], self.places[g])) <= SAME]
+        near = [(math.hypot(*apart(self.places[s], self.places[g])), g)
+                for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1) for g in self.near.get((a, b), ())]
+        return [g for metres, g in sorted(near) if metres <= SAME]
 
     def way(self, ss, j):
         """Which way a trip goes from its stop j: to its next stop, or from the one before at its end."""
@@ -374,7 +376,7 @@ class Joined:
     def alike(self, ss, line, agency, ms, runs, around):
         """The earlier trips that a trip can be: [(minutes between them, that trip, {a stop of this one's: that one's})]."""
         key, minutes = (plain(line), MINUTES) if plain(line) else ('@' + plain(agency), 0)
-        found = defaultdict(dict)  # {an earlier trip: {a stop of this one's: (that one's stop, which of its calls)}}
+        found = defaultdict(dict)  # {an earlier trip: {a stop of this one's: (minutes, that one's stop, which of its calls)}}
         for j, s in enumerate(ss):
             for g in around[s]:
                 entries = self.lines.get((g, key))
@@ -386,15 +388,19 @@ class Joined:
                     if minute > ms[j] + minutes:
                         break
                     if self.whole[trip][2] & runs and (dx * x + dy * y > 0 or not (dx or dy) or not (x or y)):
-                        found[trip].setdefault(j, (g, i))
+                        off = abs(minute - ms[j])
+                        if j not in found[trip] or off < found[trip][j][0]:
+                            found[trip][j] = off, g, i
         likely = []
         for trip, stops in found.items():
+            stops = {j: at for j, (_, *at) in stops.items()}
             its_stops, its_minutes, _ = self.whole[trip]
             off = lambda: sum(abs(its_minutes[i] - ms[j]) for j, (_, i) in stops.items()) / len(stops)
             # (a trip with one or two departures here says little of itself: then at the same minute)
             if len(stops) < min(3, len(ss)) or 2 * len(stops) < max(stops) - min(stops) + 1 or len(stops) < 3 and off():
                 continue
-            if len(stops) < len(ss):  # the same trip, so the same departure where its other timetable is some minutes off
+            same = len(stops)
+            if same < len(ss):  # the same trip, so the same departure where its other timetable is some minutes off
                 times = defaultdict(list)
                 for i, (s, minute) in enumerate(zip(its_stops, its_minutes)):
                     times[s].append((minute, i))
@@ -405,6 +411,8 @@ class Joined:
                         if apart_by <= DRIFT and dx * x + dy * y > 0:
                             stops[j] = g, i
                             break
+                if not minutes and 2 * same < len(stops):  # a coach that a local bus meets for a few stops
+                    continue
             likely.append((off(), trip, stops))
         return likely
 
@@ -414,16 +422,16 @@ class Joined:
         left, claims = [[runs] * len(ss) for ss, _, runs, _, _ in trips], []
         for n, (ss, ms, runs, line, agency) in enumerate(trips if around else ()):
             claims += ((off, -len(stops), ms[0], self.whole[trip][1][0], n, trip, stops) for off, trip, stops in self.alike(ss, line, agency, ms, runs, around))
-        used = defaultdict(dict)  # {a call of an earlier trip: {the minute it is in the later package: days}}
+        used = defaultdict(dict)  # {a call of an earlier trip: {(the minute it is in the later package, the trip there): days}}
         for *_, n, trip, stops in sorted(claims, key=lambda claim: claim[:6]):
             ss, ms, runs, _, _ = trips[n]
             for j, (g, i) in stops.items():
                 mine, days = used[trip, i], left[n][j] & self.whole[trip][2]
-                for minute, others in mine.items():
-                    if minute != ms[j]:
+                for (minute, other), others in mine.items():
+                    if minute != ms[j] and other != n:  # (its own stops are close to one another in a town)
                         days &= ~others
                 if days:
-                    mine[ms[j]] = mine.get(ms[j], 0) | days
+                    mine[ms[j], n] = mine.get((ms[j], n), 0) | days
                     votes[ss[j]][g] += days.bit_count()
                     left[n][j] &= ~days
         return left

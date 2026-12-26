@@ -218,6 +218,25 @@ class Joining(Case):
         transit.write_cells(folder, head, (publishers, stops, trips), transit_pack.Cells(transit.CUT))
         self.assertRegex(self.differences()[0], 'fewer')
 
+    def test_a_coach_that_meets_a_local_bus_for_three_stops_isnt_it(self):
+        far = {f'S{n}': (f'Pysäkki {n}', '', '', LAT + .004 * n, LON) for n in range(12)}
+        slow = ('22', 3, '1111111', 'Sairaala', [(f'S{n}', f'7:{20 + n + 2 * max(0, n - 2)}') for n in range(12)])
+        first = ('', 0, '1111111', 'Asema', [(f'S{n}', f'7:{19 + n}') for n in range(12)])
+        second = ('', 0, '1111111', 'Keskusta', [(f'S{n}', f'7:{20 + n}') for n in range(12)])
+        self.packages([slow, first], stops=STOPS | far)
+        package(self.work / 'packages/Country.zip', [first, second], stops=STOPS | far)
+        self.build()
+        self.assertEqual([at for at, *_ in self.board('Pysäkki 5')], ['7:24', '7:25', '7:31'])
+        self.assertEqual(self.differences(), [])
+
+    def test_stops_close_together_a_minute_apart_are_there_once(self):
+        close = {f'C{n}': (f'Katu {n}', '', '', LAT + .001 * n, LON) for n in range(8)}
+        trip = ('5', 3, '1111111', 'Tori', [(f'C{n}', f'7:{20 + n}') for n in range(8)])
+        self.packages([trip], stops=STOPS | close)
+        package(self.work / 'packages/Country.zip', [trip], stops=STOPS | close)
+        self.assertEqual(self.build()['sources']['Country']['kept'], 0)
+        self.assertEqual(self.differences(), [])
+
     def test_a_coach_that_runs_beside_a_local_bus_isnt_it(self):
         # the same operator's, without a line's name: at the same minute at three stops, and a minute or more apart at the others
         far = {'Z': ('Kaukana', '', '', LAT - .3, LON)}
