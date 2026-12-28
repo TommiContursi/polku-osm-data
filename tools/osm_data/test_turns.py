@@ -121,8 +121,8 @@ class TurnsTests(unittest.TestCase):
         self.assertIn('unset TURN_ENGINE_IDENTITY', step.split('python tools/osm_data/turns.py build')[0])
         self.assertIn('path: turns/release/', job)
 
-    def test_engine_must_stay_out_of_the_digest_and_the_build(self):
-        for engine in (turns.ENGINE / 'engine.jar.age', self.engine, self.tmp / 'missing.jar'):
+    def test_engine_must_stay_out_of_the_checkout_and_the_build(self):
+        for engine in (turns.ENGINE / 'engine.jar.age', Path(__file__), self.engine, self.tmp / 'missing.jar'):
             with self.assertRaisesRegex(ValueError, 'temporary engine'):
                 turns.build('brouter.jar', engine, self.tmp, '20,70,24,74', 'pairs-test.tsv')
 

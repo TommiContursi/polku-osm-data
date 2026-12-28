@@ -19,7 +19,8 @@ if not __package__:
 from tools.osm_data import maintenance, publish, routing
 from tools.osm_data.publish import require
 
-ENGINE = Path(__file__).resolve().parents[1] / 'turns_engine'
+ROOT = Path(__file__).resolve().parents[2]
+ENGINE = ROOT / 'tools' / 'turns_engine'
 FOLDER = 'polku-turns'
 WAITS = (0, 30, 120)  # seconds before each try of a download
 BUDGET = 12 * 1024**3  # two releases while one replaces the other, 2.9 GB each
@@ -84,8 +85,8 @@ def run(steps, name, command, **options):
 
 def build(jar, engine, work, region, pairs):
     """The release's files in work/release, packed, with their manifest, only once none of the routes is dearer than BRouter's."""
-    require(engine.is_file() and not any(engine.resolve().is_relative_to(root.resolve()) for root in (ENGINE, work)),
-            'Use a temporary engine outside the source and build folders')
+    require(engine.is_file() and not any(engine.resolve().is_relative_to(root.resolve()) for root in (ROOT, work)),
+            'Use a temporary engine outside the checkout and build folders')
     source = routing_release()
     release, entries = source['release'], {s['path']: s for s in source['squares']}
     for folder in ('segments', 'files', 'release'):
