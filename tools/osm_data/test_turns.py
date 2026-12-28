@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import lzma
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -23,6 +24,8 @@ class TurnsTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        self.engine = self.tmp / 'decrypted.jar'
+        self.engine.write_bytes(b'local test generator')
         self.bucket = test_r2.Bucket()
         self.dearer, self.builds = 0, 0
         clock = type('Clock', (), {'sleep': self.bucket.sleep, 'monotonic': lambda: self.bucket.clock})
@@ -53,6 +56,9 @@ class TurnsTests(unittest.TestCase):
     def step(self, steps, name, command, **options):
         """What the engine and xz leave behind."""
         files = next((Path(c) for c in command if str(c).endswith('/files')), None)
+        if name in ('build', 'check', 'compare', 'brouter'):
+            paths = [str(self.engine), 'brouter.jar']
+            self.assertEqual(command[3].split(os.pathsep), paths[::-1] if name == 'brouter' else paths)
         if name == 'build':
             self.builds += 1
             data = (files.parent / 'segments/E20_N70.rd5').read_bytes()
@@ -68,7 +74,7 @@ class TurnsTests(unittest.TestCase):
 
     def build(self):
         work = self.tmp / str(len(list(self.tmp.iterdir())))
-        return turns.build('brouter.jar', work, '20,70,24,74', 'pairs-test.tsv'), work / 'release'
+        return turns.build('brouter.jar', self.engine, work, '20,70,24,74', 'pairs-test.tsv'), work / 'release'
 
     def publish(self, release=None):
         with publish.connection(publish.settings(to_r2=True)) as ftp:
@@ -93,6 +99,32 @@ class TurnsTests(unittest.TestCase):
                 self.assertEqual((len(body), hashlib.sha256(body).hexdigest()), (f['bytes'], f['sha256']))
         self.assertEqual(set(kept), named | {f'releases/{r}/current.json' for r in releases})
         return releases
+
+    def test_only_the_encrypted_engine_counts_towards_a_release(self):
+        self.assertTrue((turns.ENGINE / 'engine.jar.age').read_bytes().startswith(b'age-encryption.org/v1\n'))
+        self.assertFalse(list(turns.ENGINE.rglob('*.jar')))
+        self.routing(WEEKS[0], 'current.json', 'candidates/current.json')
+        digest = turns.engine_sha256()
+        manifest, release = self.build()
+        self.engine.unlink()
+        self.assertEqual(manifest['engine']['sha256'], digest)
+        self.assertEqual(turns.engine_sha256(), digest)
+        self.assertEqual({f.name for f in release.iterdir()}, {'manifest.json'} | {f['path'] + '.xz' for f in manifest['files']})
+
+    def test_only_the_main_build_gets_the_generator_key(self):
+        workflow = (test_r2.WORKFLOWS / 'turns-data.yml').read_text()
+        self.assertEqual(workflow.count('secrets.TURN_ENGINE_IDENTITY'), 1)
+        job, step = next((job, step) for job, step in test_r2.steps('turns-data') if 'secrets.TURN_ENGINE_IDENTITY' in step)
+        self.assertIn('environment: turns-engine', job)
+        self.assertIn("github.ref == 'refs/heads/main'", job)
+        self.assertNotIn('secrets.R2_', job)
+        self.assertIn('unset TURN_ENGINE_IDENTITY', step.split('python tools/osm_data/turns.py build')[0])
+        self.assertIn('path: turns/release/', job)
+
+    def test_engine_must_stay_out_of_the_checkout_and_the_build(self):
+        for engine in (turns.ENGINE / 'engine.jar.age', Path(__file__), self.engine, self.tmp / 'missing.jar'):
+            with self.assertRaisesRegex(ValueError, 'temporary engine'):
+                turns.build('brouter.jar', engine, self.tmp, '20,70,24,74', 'pairs-test.tsv')
 
     def test_the_finnish_region_needs_sixteen_squares(self):
         region = (turns.ENGINE / 'region').read_text().strip()
@@ -150,7 +182,7 @@ class TurnsTests(unittest.TestCase):
             self.build()
         self.assertFalse(list(self.tmp.glob('*/release/*')), 'nothing to upload')
         with self.assertRaisesRegex(ValueError, 'has no E25_N70.rd5'):
-            turns.build('brouter.jar', self.tmp / 'wider', '20,70,25,74', 'pairs-test.tsv')
+            turns.build('brouter.jar', self.engine, self.tmp / 'wider', '20,70,25,74', 'pairs-test.tsv')
 
     def test_an_upload_stopped_anywhere_leaves_last_weeks_whole_and_the_next_one_finishes(self):
         self.routing(WEEKS[0], 'current.json', 'candidates/current.json')

@@ -1,31 +1,53 @@
 name: Polku turn files
-run-name: Turn files / ${{ github.event_name == 'pull_request' && 'test' || 'update' }}
+run-name: Turn files / ${{ (github.event_name == 'pull_request' || inputs.verify_only) && 'test' || 'update' }}
 
 # The routing server's turn files for Finland, after each run of the routing data: built when the routing candidate has none
 # from this engine yet, compared with BRouter's own routes, uploaded to polku-turns on R2, and the releases no longer
-# needed removed. The daily routing check starts it too, so a failed build is tried again the next day. A pull request
-# builds one square; labelled turns-build, it builds Finland and uploads nothing.
+# needed removed. The daily routing check starts it too, so a failed build is tried again the next day. Pull requests only run unit tests.
 on:
   workflow_run:
     workflows: [Polku routing data]
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Check one square without uploading or publishing
+        type: boolean
+        default: false
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
     paths: [tools/osm_data/turns.py, tools/osm_data/test_turns.py, tools/turns_engine/**, .github/workflows/turns-data.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  # another label on the pull request runs nothing and cancels nothing
-  group: ${{ github.event_name == 'pull_request' && format('turns-data-pr-{0}{1}', github.event.pull_request.number, github.event.action == 'labeled' && github.event.label.name != 'turns-build' && '-other-label' || '') || 'turns-data' }}
+  group: ${{ github.event_name == 'pull_request' && format('turns-data-pr-{0}', github.event.pull_request.number) || inputs.verify_only && 'turns-verify' || 'turns-data' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install the tests' dependencies, locked by hash
+        run: python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
+      - name: Unit tests
+        run: python -m unittest tools.osm_data.test_turns
+
   wanted:
-    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'turns-build'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -49,7 +71,8 @@ jobs:
 
   build:
     needs: wanted
-    if: needs.wanted.outputs.release != '' || github.event_name == 'pull_request'
+    if: github.ref == 'refs/heads/main' && needs.wanted.result == 'success' && (needs.wanted.outputs.release != '' || inputs.verify_only)
+    environment: turns-engine
     runs-on: ubuntu-24.04
     timeout-minutes: 120 # (Finland takes about an hour)
     steps:
@@ -59,12 +82,12 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.3'
-      - name: Install the tests' dependencies, locked by hash
-        if: github.event_name == 'pull_request'
-        run: python -m pip install --require-hashes -r tools/osm_data/requirements.txt -r tools/osm_data/sftp-requirements.txt -r tools/osm_data/r2-requirements.txt
-      - name: Unit tests
-        if: github.event_name == 'pull_request'
-        run: python -m unittest tools.osm_data.test_turns
+      - name: Install the pinned age binary
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 --max-time 120 -o age.tar.gz https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+          echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz' | sha256sum --check
+          tar -xzf age.tar.gz age/age
       - name: BRouter 1.7.10's own release, pinned
         run: |
           curl --fail --location --retry 3 --retry-all-errors --retry-delay 30 --max-time 300 -o brouter.zip https://github.com/abrensch/brouter/releases/download/v1.7.10/brouter-1.7.10.zip
@@ -78,9 +101,22 @@ jobs:
         env:
           OSM_PUBLIC_URL: ${{ vars[contains(fromJSON(vars.R2_PRODUCTS || '[]'), 'routing') && 'R2_PUBLIC_URL' || 'OSM_PUBLIC_URL'] }}
           R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
-          SQUARE: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'turns-build') && '--region 20,70,24,74 --pairs pairs-test.tsv' || '' }}
-        run: python tools/osm_data/turns.py build turns --jar brouter/brouter-1.7.10-all.jar $SQUARE
-      - if: github.event_name != 'pull_request'
+          TURN_ENGINE_IDENTITY: ${{ secrets.TURN_ENGINE_IDENTITY }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        shell: bash
+        run: |
+          umask 077
+          dir=$(mktemp -d "$RUNNER_TEMP/turns.XXXXXXXX")
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$TURN_ENGINE_IDENTITY" | "$RUNNER_TEMP/age/age" -d -i - -o "$dir/engine.jar" tools/turns_engine/engine.jar.age 2>/dev/null || {
+            echo 'Cannot open the turn generator' >&2
+            exit 1
+          }
+          unset TURN_ENGINE_IDENTITY
+          args=()
+          if [[ "$VERIFY_ONLY" == true ]]; then args=(--region 20,70,24,74 --pairs pairs-test.tsv); fi
+          python tools/osm_data/turns.py build turns --jar brouter/brouter-1.7.10-all.jar --engine "$dir/engine.jar" "${args[@]}"
+      - if: ${{ !inputs.verify_only }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: turns-release
@@ -90,7 +126,7 @@ jobs:
 
   publish:
     needs: [wanted, build]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.wanted.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    if: ${{ !cancelled() && !inputs.verify_only && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.wanted.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: osm-data-production

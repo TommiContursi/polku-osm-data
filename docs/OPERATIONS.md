@@ -329,11 +329,14 @@ daily check too, so a failed build is tried again the next day.
   releases other than the live routing release's and the candidate's, and the files neither names. While the live one
   has no turn files, the newest older ones stay.
 
-A failed run leaves the files as they are and opens a `watch` issue. On a pull request it builds one square; with the
-label `turns-build` it builds Finland and uploads nothing.
+A failed update leaves the files as they are and opens a `watch` issue. Pull requests run unit tests without
+access to the generator. To check a single square on `main`, select `verify_only` in the manual run. It skips both
+artifact upload and publication.
 
-[`tools/turns_engine`](../tools/turns_engine) comes compiled from Polku, with the route styles, their profiles, the region and
-the test routes: don't change it here. The manifest is in [tools/osm_data/README.md](../tools/osm_data/README.md#turn-files).
+[`tools/turns_engine`](../tools/turns_engine) contains the encrypted generator and its inputs. Keep the licence
+beside it. The build job uses a dedicated environment restricted to the `main` branch. The decrypted copy stays
+in the runner's temporary folder and is removed before upload. The digest covers the checked-in folder only.
+See the [manifest](../tools/osm_data/README.md#turn-files).
 
 ## Timetables
 
