@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 osm-build/
+/tools/turns_engine/*.jar
+*.agekey

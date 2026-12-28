@@ -381,7 +381,7 @@ has none when the new square is under 1 MiB, when the square is new, or when it 
 
 ## Turn files
 
-`turns.py` makes them from a routing release with the engine in `tools/turns_engine` (docs/OPERATIONS.md). Each release's
+`turns.py` makes them from a routing release with the encrypted engine from `tools/turns_engine` (docs/OPERATIONS.md). Each release's
 manifest is `polku-turns/releases/<release>/current.json`, under the routing release's own name; the packed files are in
 `polku-turns/files/`:
 

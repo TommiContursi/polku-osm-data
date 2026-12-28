@@ -82,8 +82,10 @@ def run(steps, name, command, **options):
     return output
 
 
-def build(jar, work, region, pairs):
+def build(jar, engine, work, region, pairs):
     """The release's files in work/release, packed, with their manifest, only once none of the routes is dearer than BRouter's."""
+    require(engine.is_file() and not any(engine.resolve().is_relative_to(root.resolve()) for root in (ENGINE, work)),
+            'Use a temporary engine outside the source and build folders')
     source = routing_release()
     release, entries = source['release'], {s['path']: s for s in source['squares']}
     for folder in ('segments', 'files', 'release'):
@@ -97,7 +99,7 @@ def build(jar, work, region, pairs):
 
     def turns(command):
         # BRouter's own search comes from its own jar, so that's first then
-        jars = [jar, ENGINE / 'engine.jar'] if command == 'brouter' else [ENGINE / 'engine.jar', jar]
+        jars = [jar, engine] if command == 'brouter' else [engine, jar]
         return ['java', HEAP[command], '-cp', os.pathsep.join(map(str, jars)), 'polku.prepared.TurnFiles', command]
     run(steps, 'build', [*turns('build'), *made, work / 'segments'])
     run(steps, 'check', [*turns('check'), *made])
@@ -185,6 +187,7 @@ def main():
     making = commands.add_parser('build')
     making.add_argument('work', type=Path, help='a new folder')
     making.add_argument('--jar', type=Path, required=True, help="BRouter 1.7.10's brouter-1.7.10-all.jar")
+    making.add_argument('--engine', type=Path, required=True, help='temporary turn generator')
     making.add_argument('--region', default=(ENGINE / 'region').read_text().strip())
     making.add_argument('--pairs', default='pairs.tsv')
     sending = commands.add_parser('publish', help="upload a built release, if there is one, and remove the ones no longer needed")
@@ -194,7 +197,7 @@ def main():
         if args.command == 'wanted':
             print(wanted() or '')
         elif args.command == 'build':
-            build(args.jar, args.work, args.region, args.pairs)
+            build(args.jar, args.engine, args.work, args.region, args.pairs)
         else:
             require(os.environ.get('OSM_ALLOW_PUBLISH') == 'true', 'Publication requires approved OSM_ALLOW_PUBLISH=true')
             with publish.connection(publish.settings(to_r2=True)) as ftp:
