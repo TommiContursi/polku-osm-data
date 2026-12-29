@@ -1,5 +1,5 @@
 # Polku: brouter.de's hiking-mountain, plus "short cuts through ways marked private" (Hike, Run, Trail run).
-# allow_private = 0 is the stock profile, but for foot=private (#197, tools/make_profiles.py). With 1, ways and gates marked access=private
+# allow_private = 0 is the stock profile, but for foot=private (#197) and what a style prefers on slopes (tools/make_profiles.py). With 1, ways and gates marked access=private
 # (and foot=private) may be used at a cost, so a route takes one only where it saves a
 # real distance; access=no and foot=no stay closed. OpenStreetMap's private usually means
 # closed (factory and military sites, house yards, roads closed by a sign), so this is the
@@ -395,6 +395,7 @@ if shortest_way  then  ( add 1 accesspenalty )
 
 assign downhillcostfactor
     if shortest_way  then (   add 1 accesspenalty )   else
+    add town_penalty add no_forest_penalty add no_river_penalty add noise_penalty
     max 1.0
     add rawcostfactor2
     add Offroad_factor_for_road
@@ -406,6 +407,7 @@ assign downhillcostfactor
 
 assign uphillcostfactor
     if shortest_way  then (   add 1 accesspenalty )   else
+    add town_penalty add no_forest_penalty add no_river_penalty add noise_penalty
     max 1.0
     add rawcostfactor2
     add Offroad_factor_for_road
