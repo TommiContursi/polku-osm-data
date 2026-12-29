@@ -227,6 +227,19 @@ class ProductTests(unittest.TestCase):
         self.assertEqual((measured['eateries']['incomplete_left_out'], measured['points']['incomplete_left_out']), (1, 0))  # 202, cut at the extract's edge
         self.assertEqual((measured['eateries']['kinds'], measured['points']['kinds']), ({'bar': 2, 'cafe': 1, 'restaurant': 2}, {'groceries': 1, 'toilets': 1}))
 
+    def test_fuel_keeps_the_shop_tag_only_where_mapped(self):
+        for shop in ('no', 'car_parts', 'yes', None, 'convenience'):
+            tags = {'amenity': 'fuel', 'opening_hours': 'Mo-Fr 08:00-20:00'}
+            if shop is not None:
+                tags['shop'] = shop
+            kind = builder.point_kind(tags)
+            point = builder.point_record({'type': 'node', 'id': 1, 'tags': tags}, kind, 0, 0)
+            self.assertEqual(kind, 'groceries' if shop == 'convenience' else 'fuel')
+            expected = {'opening_hours': tags['opening_hours']}
+            if shop is not None and kind == 'fuel':
+                expected['shop'] = shop
+            self.assertEqual(point['tags'], expected)
+
     def test_points_are_places_by_kind_each_one_point_with_the_tags_its_card_reads(self):
         node = lambda i, lon, *tags: f'<node id="{i}" lon="{lon}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
         nodes = (node(50, 0.001, ('leisure', 'firepit')) + node(51, 0.002, ('amenity', 'bbq')) + node(52, 0.003, ('natural', 'spring'), ('drinking_water', 'yes'))
