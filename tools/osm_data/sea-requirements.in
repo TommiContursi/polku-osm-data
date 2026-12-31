@@ -1,0 +1,7 @@
+# sea_depths.py's, beside water-requirements.txt, whose versions it keeps
+contourpy==1.4.0
+numpy==2.5.5
+pyogrio==0.13.0
+rasterio==1.5.2
+scipy==1.18.1
+shapely==2.1.2
