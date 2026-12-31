@@ -42,6 +42,11 @@ def least(polygons, found, depths):
     return np.where(found > round_it, found, levels[np.searchsorted(levels, found) - 1]), parent
 
 
+def flat(area):
+    """The polygons alone: a cut leaves lines and points at its edges, on which the next cut can fail."""
+    return shapely.multipolygons([p for p in shapely.get_parts(shapely.get_parts(area)) if p.geom_type == 'Polygon'])
+
+
 def bands(outline, lines, depths):
     """The lake's area in each band, none over another; where contours cross, the shallower."""
     polygons, found = rings(lines, depths)
@@ -57,23 +62,18 @@ def bands(outline, lines, depths):
         kept[n] = band[n] != (band[up] if up >= 0 else 1)
     polygons, band, parent = polygons[kept], band[kept], np.where(parent >= 0, np.cumsum(kept)[parent] - 1, -1)[kept]
     own = [shapely.difference(p, shapely.union_all(polygons[parent == n])) if (parent == n).any() else p for n, p in enumerate(polygons)]
-    areas, over = {}, shapely.union_all([p for p, c in zip(own, band) if c == 1])
+    areas, over = {}, flat(shapely.union_all([p for p, c in zip(own, band) if c == 1]))
     for c in (2, 3, 4):
-        here = shapely.union_all([p for p, k in zip(own, band) if k == c])
-        areas[c] = shapely.intersection(shapely.difference(here, over), outline)
-        over = shapely.union(over, here)
-    areas[1] = shapely.difference(outline, shapely.union_all(list(areas.values())))
+        here = flat(shapely.union_all([p for p, k in zip(own, band) if k == c]))
+        areas[c] = flat(shapely.intersection(flat(shapely.difference(here, over)), outline))
+        over = flat(shapely.union(over, here))
+    areas[1] = flat(shapely.difference(outline, flat(shapely.union_all(list(areas.values())))))
     return {c: area for c, area in areas.items() if not area.is_empty}
-
-
-def flat(area):
-    """The polygons alone, of an area cut with lines and points left at its edges."""
-    return shapely.multipolygons([p for p in shapely.get_parts(shapely.get_parts(area)) if p.geom_type == 'Polygon'])
 
 
 def main(index, source, output):
     with open(index) as file:
-        outlines = [shapely.make_valid(shape(f['geometry'])) for line in file for f in json.loads(line)['features'] if f['geometry']]
+        outlines = [flat(shapely.make_valid(shape(f['geometry']))) for line in file for f in json.loads(line)['features'] if f['geometry']]
     features = [json.loads(line) for line in source]
     lines = np.array([shapely.linestrings(f['geometry']['coordinates']) for f in features], dtype=object)
     depths = np.array([f['properties']['depth_abs_m'] for f in features])
@@ -84,7 +84,7 @@ def main(index, source, output):
         areas = bands(outline, lines[mine], depths[mine]) if mine.any() else {}
         drawn += bool(areas)
         for c, area in sorted(areas.items()):
-            output.write(f'{{"type":"Feature","properties":{{"c":{c}}},"geometry":{shapely.to_geojson(flat(area))}}}\n')
+            output.write(f'{{"type":"Feature","properties":{{"c":{c}}},"geometry":{shapely.to_geojson(area)}}}\n')
     print(f'{drawn} lakes with depth areas, of {len(outlines)}', file=sys.stderr)
 
 

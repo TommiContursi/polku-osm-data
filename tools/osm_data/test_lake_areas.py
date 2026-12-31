@@ -28,6 +28,13 @@ class LakeAreas(unittest.TestCase):
         self.assertEqual(band_at(areas, 0.75, 0.5), [1])
         self.assertAlmostEqual(sum(a.area for a in areas.values()), 1)  # none over another, and none missing
 
+    def test_a_shore_with_a_line_among_its_areas_leaves_areas_alone(self):
+        shore = shapely.GeometryCollection([shapely.box(0, 0, 1, 1), shapely.linestrings([(1, 0.5), (2, 0.5)])])
+        self.assertEqual([p.geom_type for p in lake_areas.flat(shore).geoms], ['Polygon'])
+        # two contours that share a side: their difference has a line along it
+        areas = lake_areas.bands(lake_areas.flat(shore), np.array([ring(0.1, 0.1, 0.9, 0.9), ring(0.1, 0.1, 0.5, 0.9)], dtype=object), np.array([2.0, 5.0]))
+        self.assertEqual({p.geom_type for a in areas.values() for p in shapely.get_parts(a)}, {'Polygon'})
+
     def test_an_island_in_the_lake_stays_out(self):
         lake = shapely.difference(shapely.box(0, 0, 1, 1), shapely.box(0.4, 0.4, 0.6, 0.6))
         areas = lake_areas.bands(lake, np.array([ring(0.1, 0.1, 0.9, 0.9)], dtype=object), np.array([5.0]))
