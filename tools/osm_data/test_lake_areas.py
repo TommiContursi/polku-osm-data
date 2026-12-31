@@ -34,6 +34,13 @@ class LakeAreas(unittest.TestCase):
         arc = lambda x: shapely.linestrings([(x, 0.0001), (x, 0.9999)])
         areas = lake_areas.bands(lake, np.array([arc(0.8), arc(0.6)], dtype=object), np.array([2.0, 5.0]))
         self.assertEqual([band_at(areas, x, 0.5) for x in (0.3, 0.7, 0.9)], [[3], [2], [1]])
+        # a hollow of its own in the shallows by the shore, with contours longer than theirs, leaves them shallow
+        hollow = [ring(0.82, 0.3, 0.98, 0.7), ring(0.83, 0.31, 0.97, 0.69), ring(0.84, 0.32, 0.96, 0.68), ring(0.85, 0.33, 0.95, 0.67)]
+        areas = lake_areas.bands(lake, np.array([arc(0.8), arc(0.6), *hollow], dtype=object), np.array([2.0, 5.0, 2.0, 5.0, 10.0, 15.0]))
+        self.assertEqual([band_at(areas, x, 0.5) for x in (0.3, 0.7, 0.81, 0.9)], [[3], [2], [1], [4]])
+        # shallows drawn as a ring, along the shore and back
+        areas = lake_areas.bands(lake, np.array([ring(0.8, 0.0001, 0.9999, 0.9999), arc(0.6), arc(0.9)], dtype=object), np.array([2.0, 5.0, 1.0]))
+        self.assertEqual([band_at(areas, x, 0.5) for x in (0.3, 0.7, 0.95)], [[3], [2], [1]])
         # one alone doesn't say which side is the deeper: nothing is told deeper than the shore
         areas = lake_areas.bands(lake, np.array([arc(0.8)], dtype=object), np.array([3.0]))
         self.assertEqual([band_at(areas, x, 0.5) for x in (0.3, 0.9)], [[1], [1]])

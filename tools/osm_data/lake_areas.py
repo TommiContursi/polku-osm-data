@@ -62,6 +62,18 @@ def strips(arcs, lake):
         yield min((flat(shapely.make_valid(shapely.polygons(np.vstack([side, side[:1]])))) for side in sides), key=shapely.area)
 
 
+def ashore(polygons, lake):
+    """Which areas run along the shore on one side only: shallows by it, drawn closed. Not one with half of the lake in it."""
+    c, ring = shapely.get_coordinates(shapely.get_rings(shapely.get_parts(lake)), return_index=True)
+    edges = shapely.STRtree(shapely.linestrings(np.stack([c[:-1], c[1:]], axis=1)[ring[:-1] == ring[1:]]))
+    points = shapely.line_interpolate_point(shapely.boundary(polygons)[:, None], np.arange(60) / 60, normalized=True)
+    near = np.zeros(points.size)
+    (i, _), away = edges.query_nearest(points.ravel(), return_distance=True, all_matches=False)
+    near[i] = away
+    near = near.reshape(points.shape)
+    return ((near < GAP / 6).mean(axis=1) > 1 / 3) & ((near > GAP).mean(axis=1) > 1 / 3) & (shapely.area(polygons) < shapely.area(lake) / 2)
+
+
 def rings(lake, lines, depths):
     """The areas the contours enclose, their depths and whether the shore closes them, from the largest."""
     polygons, found, shore = [], [], []
@@ -78,26 +90,30 @@ def rings(lake, lines, depths):
         shore += [True] * (len(polygons) - len(shore))
         found += [depth] * (len(polygons) - len(found))
     order = [n for n in np.argsort([-p.area for p in polygons], kind='stable') if polygons[n].area > 0]
-    return np.array(polygons, dtype=object)[order], np.array(found)[order], np.array(shore, dtype=bool)[order]
+    polygons, found, shore = np.array(polygons, dtype=object)[order], np.array(found)[order], np.array(shore, dtype=bool)[order]
+    return polygons, found, shore | ashore(polygons, lake) if len(polygons) else shore
 
 
-def least(polygons, found, shore, lines, depths):
+def least(lake, polygons, found, shore, depths):
     """Each area's least depth and the smallest area round it (-1: none), and the least depth outside them all."""
     levels, parent = np.r_[0.0, np.unique(depths)], np.full(len(polygons), -1)
     inner, outer = shapely.STRtree(polygons).query(shapely.point_on_surface(polygons), predicate='within')
     np.maximum.at(parent, inner[outer < inner], outer[outer < inner])
-    # an area is deeper than its contour if most of the others in it are; one with none, by what is round it
-    line, area = shapely.STRtree(polygons).query(shapely.line_interpolate_point(lines, 0.5, normalized=True), predicate='within')
-    told = np.bincount(area, shapely.length(lines)[line] * np.sign(depths[line] - found[area]), len(polygons))
-    shoal = shore & (told <= 0)
+    # an area is deeper than its contour if most of the contours right inside it are; one with none, by what is round it
+    inside = parent >= 0
+    told = np.bincount(parent[inside], (shapely.length(polygons) * np.sign(found - found[parent]))[inside], len(polygons))
+    shoal = shore & (told <= 0.2 * shapely.length(polygons))  # (a small hollow in the shallows by the shore doesn't make them deep)
     top = parent < 0
-    outside = min(found[top & shoal & (told < 0)], default=0)
-    if (found[top & (told > 0)] <= outside).any():
+    # shallows tell how deep the water past them is where they run along most of its shore (their edge is there and back)
+    size = shapely.length(polygons)
+    past = lambda shallows, round_it, pick: pick(found[shallows]) if size[shallows].sum() > round_it / 2 else 0
+    outside = past(top & shoal, shapely.length(lake), min) if (top & shoal & (told < 0)).any() else 0
+    if (found[top & ~shoal & (told > 0)] <= outside).any():
         outside = 0
     low = np.zeros(len(polygons))
     for n, up in enumerate(parent):
         if shoal[n]:  # (between it and the shore: as deep as the next contour there, if there is one)
-            low[n] = max(found[(parent == n) & shoal & (found < found[n])], default=0)
+            low[n] = past((parent == n) & shoal & (found < found[n]), size[n], max)
         else:
             above, at = np.searchsorted(levels, low[up] if up >= 0 else outside), np.searchsorted(levels, found[n])
             deep = at == above + 1 or at > above and told[n] > 0  # (with contours missing between them, a ring with none in it may be a hump too)
@@ -110,7 +126,7 @@ def bands(outline, lines, depths):
     polygons, found, shore = rings(outline, lines, depths)
     if not len(polygons):
         return {}  # (contours that say nothing of an area: the lake stays without, not all of it shallow)
-    low, parent, outside = least(polygons, found, shore, lines, depths)
+    low, parent, outside = least(outline, polygons, found, shore, depths)
     band, rest = np.searchsorted(LIMITS, low, side='right') + 1, np.searchsorted(LIMITS, outside, side='right') + 1
     # only the rings where the band changes: most of a deep lake's are in one band
     kept = np.zeros(len(polygons), dtype=bool)
