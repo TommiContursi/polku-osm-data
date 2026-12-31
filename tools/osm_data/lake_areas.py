@@ -9,21 +9,36 @@ import sys
 
 import numpy as np
 import shapely
-from shapely.geometry import MultiPolygon, shape
+from shapely.geometry import MultiLineString, MultiPolygon, shape
 
 from tools.osm_data.lake_depths import lakes
 
 LIMITS = (1.45, 2.95, 10)  # m (the depths are rounded to 0.1 m: 5 ft is 1.5)
-GAP, SHARE = 0.0006, 0.05  # a contour whose ends are this near, in degrees or of its length, is closed there
+GAP, SHARE = 0.0006, 0.05  # ends this near, in degrees, are joined; and a contour's own, of its length
+
+
+def joined(lines):
+    """One depth's lines with their ends joined to the nearest, each once: a survey's sheets cut them a few metres apart."""
+    lines = shapely.get_parts(shapely.line_merge(shapely.multilinestrings(lines)))
+    lines = lines[~shapely.is_closed(lines)], lines[shapely.is_closed(lines)]
+    ends = np.concatenate([shapely.get_point(lines[0], 0), shapely.get_point(lines[0], -1)])
+    a, b = shapely.STRtree(ends).query(ends, predicate='dwithin', distance=GAP)
+    a, b = a[a < b], b[a < b]
+    free, links = np.ones(len(ends), dtype=bool), []
+    for n in np.argsort(shapely.distance(ends[a], ends[b]), kind='stable'):
+        if free[a[n]] and free[b[n]]:
+            free[a[n]] = free[b[n]] = False
+            links.append(shapely.linestrings(shapely.get_coordinates([ends[a[n]], ends[b[n]]])))
+    return np.concatenate([shapely.get_parts(shapely.line_merge(MultiLineString([*lines[0], *links]))), lines[1]])
 
 
 def rings(lines, depths):
-    """The contours as polygons and their depths. Pieces of one are joined; one that doesn't close is left out."""
+    """The contours as polygons and their depths. One that doesn't close is left out."""
     polygons, found = [], []
     for depth in np.unique(depths):
-        for line in shapely.get_parts(shapely.line_merge(shapely.multilinestrings(lines[depths == depth]))):
+        for line in joined(lines[depths == depth]):
             c = shapely.get_coordinates(line)
-            if len(c) < 4 or np.hypot(*(c[0] - c[-1])) > max(GAP, SHARE * shapely.length(line)):
+            if len(c) < 4 or np.hypot(*(c[0] - c[-1])) > SHARE * shapely.length(line):
                 continue
             for part in shapely.get_parts(shapely.make_valid(shapely.polygons(np.vstack([c, c[:1]])))):
                 if part.geom_type == 'Polygon' and part.area > 0:

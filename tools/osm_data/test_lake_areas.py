@@ -44,6 +44,11 @@ class LakeAreas(unittest.TestCase):
         lake = shapely.box(0, 0, 1, 1)
         halves = [shapely.linestrings([(0.1, 0.5), (0.1, 0.1), (0.9, 0.1), (0.9, 0.5)]), shapely.linestrings([(0.9, 0.5), (0.9, 0.9), (0.1, 0.9), (0.1, 0.5)])]
         self.assertEqual(band_at(lake_areas.bands(lake, np.array(halves, dtype=object), np.array([2.0, 2.0])), 0.5, 0.5), [2])
+        # sheets of a survey that cut it, each contour's ends a few metres off the next sheet's, and near another contour's
+        west = [shapely.linestrings([(0.5, y0), (x, y0), (x, y1), (0.5, y1)]) for x, y0, y1 in ((0.1, 0.1, 0.9), (0.2, 0.1003, 0.8997))]
+        east = [shapely.linestrings([(0.5001, y0), (x, y0), (x, y1), (0.5001, y1)]) for x, y0, y1 in ((0.9, 0.1, 0.9), (0.8, 0.1003, 0.8997))]
+        cut = lake_areas.bands(lake, np.array(west + east, dtype=object), np.array([2.0, 5.0, 2.0, 5.0]))
+        self.assertEqual([band_at(cut, x, 0.5) for x in (0.05, 0.15, 0.3, 0.7, 0.85, 0.95)], [[1], [2], [3], [3], [2], [1]])
         # a lake none of whose contours closes has no areas: it isn't shown as all shallow
         self.assertEqual(lake_areas.bands(lake, np.array(halves[:1], dtype=object), np.array([2.0])), {})
 
