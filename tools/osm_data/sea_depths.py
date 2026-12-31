@@ -29,6 +29,7 @@ PAD = 24  # a cut's extra cells on every side, past what the smoothing reaches
 NORTH = 85  # (web Mercator's end)
 HALF = 20037508.342789244  # m from the map's middle to its edge
 K = HALF / 180
+SQUARE = HALF / 64  # OpenStreetMap's water is split on 128 × 128 of these
 
 
 def mercator(xy):
@@ -74,10 +75,10 @@ def smoothed(heights, fine):
 
 def pieces(water, box):
     """OpenStreetMap's water in `box`, each place once: its pieces overlap by some 100 m, which would show twice as dark,
-    so each is cut to its own square of the 64 × 64 they're split on."""
-    side, b = HALF / 32, shapely.bounds(water)
-    i, j = (np.floor((b[:, a] + b[:, a + 2]) / 2 / side) for a in (0, 1))
-    own = shapely.intersection(shapely.make_valid(water), shapely.box(i * side, j * side, (i + 1) * side, (j + 1) * side))
+    so each is cut to its own square."""
+    b = shapely.bounds(water)
+    i, j = (np.floor((b[:, a] + b[:, a + 2]) / 2 / SQUARE) for a in (0, 1))
+    own = shapely.intersection(shapely.make_valid(water), shapely.box(i * SQUARE, j * SQUARE, (i + 1) * SQUARE, (j + 1) * SQUARE))
     return shapely.make_valid(shapely.intersection(shapely.make_valid(own), box))
 
 
@@ -135,6 +136,9 @@ def main():
         at = rest.index('--')
         return grid(heights, rest[:at], rest[at + 1:])
     source, out = rest
+    x0, _, x1, _ = pyogrio.read_bounds(source)[1]
+    if abs((x1 - x0).max() / SQUARE - 1) > 0.01:
+        raise SystemExit("OpenStreetMap's water is split on other squares than SQUARE: its pieces would overlap")
     jobs = [(heights, source, tier, w, n) for tier in TIERS for n in range(NORTH, -NORTH, -tier[2]) for w in range(-180, 180, tier[2])]
     with ProcessPoolExecutor() as pool, open(out, 'w') as f:
         for done in pool.map(cut, jobs):

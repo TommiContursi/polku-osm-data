@@ -12,21 +12,22 @@ from tools.osm_data import sea_depths
 
 
 def bands(depths, water, box):
-    return list(sea_depths.shapes(depths, 20, 60, 0.05, np.array(water), box, [10, 20], 100))
+    return list(sea_depths.shapes(depths, 20, 61, 0.05, np.array(water), box, [10, 20], 100))
 
 
 class SeaDepths(unittest.TestCase):
     def setUp(self):
         # 2 × 2 degrees, 0 m deep in the west and 40 m in the east
         self.depths = np.tile(np.linspace(1, 40, 40), (40, 1))
-        (x0, y0), (x1, y1) = sea_depths.mercator(np.array([[20.5, 58.5], [21.5, 59.5]]))
+        (x0, y0), (x1, y1) = sea_depths.mercator(np.array([[20.5, 59.5], [21.5, 60.5]]))
         self.box = shapely.box(x0, y0, x1, y1)
 
     def test_the_bands_cover_the_water_once_and_no_land(self):
         x0, y0, x1, y1 = self.box.bounds
         water = shapely.difference(self.box, shapely.box(x0, y0, x0 + 20000, y0 + 20000))
         # as OpenStreetMap's: split on squares, each reaching over the next
-        side = sea_depths.HALF / 32
+        side = sea_depths.SQUARE
+        self.assertEqual(27, y1 // side)  # (the squares' odd side is in the box: twice as large ones would miss it)
         edges = [np.arange(np.floor(a / side), np.ceil(b / side)) * side for a, b in ((x0, x1), (y0, y1))]
         split = [shapely.intersection(water, shapely.box(i - 100, j - 100, i + side + 100, j + side + 100)) for i in edges[0] for j in edges[1]]
         areas = [(d, g) for layer, d, g in bands(self.depths, [p for p in split if not p.is_empty], self.box) if layer == 'areas']
@@ -71,13 +72,13 @@ class SeaDepths(unittest.TestCase):
             g = np.lib.format.open_memmap(heights, 'w+', 'f2', (180 * sea_depths.CELL, 360 * sea_depths.CELL))  # (sparse on disk)
             g[600:3000, :2400 + 200] = g[600:3000, -200:] = -300
             g.flush()
-            (x0, y0), (x1, y1) = sea_depths.mercator(np.array([[-180, 70], [-175, 75]]))
+            (x0, y0), (x1, y1) = sea_depths.mercator(np.array([[-180, 71], [-177.5, 72]]))
             with mock.patch.object(sea_depths.pyogrio.raw, 'read', return_value=(None, None, shapely.to_wkb([shapely.box(x0, y0, x1, y1)]))):
                 text = sea_depths.cut((heights, '', sea_depths.TIERS[1], -180, 85))
             its = [json.loads(line) for line in text.splitlines()]
             self.assertEqual({(f['tippecanoe']['layer'], f['properties']['d']) for f in its}, {('areas', 200)})
             west, _, east, _ = shapely.union_all([shapely.from_geojson(json.dumps(f['geometry'])) for f in its]).bounds
-            np.testing.assert_allclose([west, east], [-180, -175], atol=1e-4)
+            np.testing.assert_allclose([west, east], [-180, -177.5], atol=1e-4)
 
 
 if __name__ == '__main__':
