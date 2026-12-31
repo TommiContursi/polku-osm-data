@@ -2,7 +2,7 @@ name: Polku lake depths
 run-name: Lake depths / ${{ inputs.lakes }} / ${{ inputs.upload && 'upload' || 'build' }}
 
 # Builds one PMTiles file of water depths for Polku's map, by hand when its source has changed: Ontario's contours (Polku
-# #2005) or its lakes in four bands of depth, Finland's lakes in the same bands (Polku #1293), or the world's sea from afar (Polku #1736). A file never changes: a new one has a new name, and
+# #2005) or its lakes in four bands of depth, Finland's lakes in the same bands (Polku #1293), its charted contours (Polku #1736), or the world's sea from afar (Polku #1736). A file never changes: a new one has a new name, and
 # Polku's js/config.js names the one the app reads.
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
       lakes:
         description: Whose lakes, or the world's sea
         type: choice
-        options: [ontario, ontario-areas, finland, world]
+        options: [ontario, ontario-areas, finland, finland-contours, world]
       upload:
         description: Upload the file to R2 too
         type: boolean
@@ -106,6 +106,16 @@ jobs:
           tippecanoe -q -P -o "$file" -l areas -Z10 -z12 -T c:int \
             --no-tile-size-limit --no-feature-limit --detect-shared-borders --simplification=4 areas.geojsonl
           echo "$(basename "$file"), $(stat -c %s "$file") bytes, from $areas lakes' bands" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build Finland's charted contours
+        if: inputs.lakes == 'finland-contours'
+        run: |
+          mkdir depths
+          python -m tools.osm_data.charted_depths lines.geojsonl
+          file="depths/traficom-$(date -u +%Y%m%d).pmtiles"
+          # (to about a pixel at zooms 10 and 11, and to about 2 m at 12, which closer zooms are drawn from)
+          tippecanoe -q -P -o "$file" -l contours -Z10 -z12 -D10 -T d:int --coalesce --reorder \
+            --no-tile-size-limit --no-feature-limit --simplification=2 --simplification-at-maximum-zoom=2 lines.geojsonl
+          echo "$(basename "$file"), $(stat -c %s "$file") bytes, from $(wc -l < lines.geojsonl) contours" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the world's sea from afar
         if: inputs.lakes == 'world'
         run: |

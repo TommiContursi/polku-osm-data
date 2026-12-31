@@ -601,9 +601,9 @@ plane is made from © Kartverket's data (CC BY 4.0), in `LICENSE.txt`.
 ## Lake depths
 
 `lake-depths.yml`, by hand, builds one file of vector tiles for Polku's map: Ontario's lake depth contours (Polku #2005,
-about 23 MB), its lakes in four bands of depth made from those contours (`ontario-areas`, `lake_areas.py`), Finland's lakes in four bands of depth (Polku #1293, about 13 MB), or the world's sea in rough bands and
+about 23 MB), its lakes in four bands of depth made from those contours (`ontario-areas`, `lake_areas.py`), Finland's lakes in four bands of depth (Polku #1293, about 13 MB), Traficom's charted contours in Finland (`finland-contours`, `charted_depths.py`, about 24 MB), or the world's sea in rough bands and
 lines for zooms 0–7 (Polku #1736, `sea_depths.py`). With **upload** it goes on R2 as
-`polku-lake-depths/ontario-<date>.pmtiles`, `ontario-areas-<date>.pmtiles`, `finland-<date>.pmtiles` or `world-<date>.pmtiles`. There's no pointer:
+`polku-lake-depths/ontario-<date>.pmtiles`, `ontario-areas-<date>.pmtiles`, `finland-<date>.pmtiles`, `traficom-<date>.pmtiles` or `world-<date>.pmtiles`. There's no pointer:
 Polku's `js/config.js` names the file and its size, so taking a new one into use, or going back, is a change there.
-Contains information licensed under the Open Government Licence – Ontario. Finland's lakes: © Syke, CC BY 4.0. The sea: GEBCO Compilation Group (2026) GEBCO 2026 Grid; EMODnet Bathymetry
+Contains information licensed under the Open Government Licence – Ontario. Finland's lakes: © Syke, CC BY 4.0. Finland's contours: Traficom's nautical chart data, under its licence, not for navigation. The sea: GEBCO Compilation Group (2026) GEBCO 2026 Grid; EMODnet Bathymetry
 Consortium (2024) EMODnet Digital Bathymetry (DTM 2024), CC BY 4.0; the shore © OpenStreetMap contributors (ODbL).
