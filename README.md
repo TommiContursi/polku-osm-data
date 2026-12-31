@@ -100,6 +100,7 @@ uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-new
 uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header sftp-requirements.in -o sftp-requirements.txt
 uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header r2-requirements.in -o r2-requirements.txt
 uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header water-requirements.in -o water-requirements.txt
+uv pip compile --generate-hashes --python-version 3.14 --universal --exclude-newer YYYY-MM-DD --no-header -c water-requirements.txt sea-requirements.in -o sea-requirements.txt
 ```
 
 Building, the host's configuration, recovery and retention are in
