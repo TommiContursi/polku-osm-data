@@ -2,7 +2,7 @@ name: Polku lake depths
 run-name: Lake depths / ${{ inputs.lakes }} / ${{ inputs.upload && 'upload' || 'build' }}
 
 # Builds one PMTiles file of water depths for Polku's map, by hand when its source has changed: Ontario's contours (Polku
-# #2005), Finland's lakes in four bands of depth (Polku #1293), or the world's sea from afar (Polku #1736). A file never changes: a new one has a new name, and
+# #2005) or its lakes in four bands of depth, Finland's lakes in the same bands (Polku #1293), or the world's sea from afar (Polku #1736). A file never changes: a new one has a new name, and
 # Polku's js/config.js names the one the app reads.
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
       lakes:
         description: Whose lakes, or the world's sea
         type: choice
-        options: [ontario, finland, world]
+        options: [ontario, ontario-areas, finland, world]
       upload:
         description: Upload the file to R2 too
         type: boolean
@@ -44,28 +44,51 @@ jobs:
           git -C "$RUNNER_TEMP/tippecanoe" checkout --quiet 68ab8dcc229f95b8b25877697d5e8d66783af503
           make -C "$RUNNER_TEMP/tippecanoe" -j"$(nproc)" tippecanoe
           sudo install "$RUNNER_TEMP/tippecanoe/tippecanoe" /usr/local/bin/
-      - name: Build Ontario's contours
-        if: inputs.lakes == 'ontario'
+      - name: Get Ontario's contours
+        if: startsWith(inputs.lakes, 'ontario')
         run: |
-          set -o pipefail
           mkdir source depths
           curl --fail --location --retry 3 --retry-all-errors --retry-delay 60 --max-time 1200 -o ontario.zip https://ws.gisetl.lrc.gov.on.ca/fmedatadownload/Packages/BATHYML.zip
           unzip -q -j ontario.zip -d source
-          # each surveyed lake's outline, which the lines don't name (a page holds 5,000: 3,545 lakes on 2026-12-24)
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 60 --max-time 600 -o index.geojson 'https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_OPEN_DATA/LIO_Open01/MapServer/31/query?where=BATHYMETRY_LINE_IND%3D%27Yes%27&outFields=WBY_LID&outSR=4326&maxAllowableOffset=0.0001&geometryPrecision=6&f=geojson'
-          jq -e '.features | length >= 3400 and length < 5000' index.geojson > /dev/null || { echo "Ontario's index of lakes isn't whole" >&2; exit 1; }
           # to 0.1 m of depth and about 2 m on the map: the surveys are good to 5–50 m
           ogr2ogr -f GeoJSONSeq lines.geojsonl source/BATHYMETRY_LINE.shp -dialect SQLite \
             -sql 'SELECT geometry, ROUND(-DEPTH, 1) AS depth_abs_m FROM BATHYMETRY_LINE WHERE DEPTH < 0' \
             -t_srs EPSG:4326 -simplify 0.00002 -lco COORDINATE_PRECISION=6
+          lines=$(wc -l < lines.geojsonl)
+          [ "$lines" -ge 230000 ] || { echo "Only $lines contours of about 238,600: Ontario's data isn't whole" >&2; exit 1; }
+      - name: Build Ontario's contours
+        if: inputs.lakes == 'ontario'
+        run: |
+          set -o pipefail
+          # each surveyed lake's outline, which the lines don't name (a page holds 5,000: 3,545 lakes on 2026-12-24)
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 60 --max-time 600 -o index.geojson 'https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_OPEN_DATA/LIO_Open01/MapServer/31/query?where=BATHYMETRY_LINE_IND%3D%27Yes%27&outFields=WBY_LID&outSR=4326&maxAllowableOffset=0.0001&geometryPrecision=6&f=geojson'
+          jq -e '.features | length >= 3400 and length < 5000' index.geojson > /dev/null || { echo "Ontario's index of lakes isn't whole" >&2; exit 1; }
           python tools/osm_data/lake_depths.py index.geojson < lines.geojsonl > shown.geojsonl
           lines=$(wc -l < shown.geojsonl)
-          [ "$lines" -ge 230000 ] || { echo "Only $lines contours of about 238,600: Ontario's data isn't whole" >&2; exit 1; }
           file="depths/ontario-$(date -u +%Y%m%d).pmtiles"
           # (a filter, not each line's own minzoom, with which tippecanoe drops nine lines in ten)
           tippecanoe -q -P -o "$file" -l contours -Z10 -z12 -T from:int -j '{"*":["any",[">=","$zoom",12],["==","from",10]]}' \
             --no-tile-size-limit --no-feature-limit --simplification=4 shown.geojsonl
           echo "$(basename "$file"), $(stat -c %s "$file") bytes, from $lines contours" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build Ontario's bands of depth
+        if: inputs.lakes == 'ontario-areas'
+        run: |
+          set -o pipefail
+          # the surveyed lakes' shores to about 2 m, a page of 300 lakes a line
+          url="https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_OPEN_DATA/LIO_Open01/MapServer/31/query?where=BATHYMETRY_LINE_IND%3D%27Yes%27&outFields=WBY_LID&outSR=4326&maxAllowableOffset=0.00002&geometryPrecision=6&f=geojson&orderByFields=OBJECTID&resultRecordCount=300"
+          for ((from = 0; from < 6000; from += 300)); do
+            curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 60 --max-time 600 "$url&resultOffset=$from" | jq -c . > page.json
+            [ "$(jq '.features | length' page.json)" -gt 0 ] || break
+            cat page.json >> shores.geojsonl
+          done
+          lakes=$(jq '.features | length' shores.geojsonl | paste -sd+ | bc)
+          [ "$lakes" -ge 3400 ] || { echo "Only $lakes shores of about 3,545: Ontario's index of lakes isn't whole" >&2; exit 1; }
+          time PYTHONPATH=. python tools/osm_data/lake_areas.py shores.geojsonl < lines.geojsonl > areas.geojsonl
+          areas=$(wc -l < areas.geojsonl)
+          file="depths/ontario-areas-$(date -u +%Y%m%d).pmtiles"
+          tippecanoe -q -P -o "$file" -l areas -Z10 -z12 -T c:int \
+            --no-tile-size-limit --no-feature-limit --detect-shared-borders --simplification=4 areas.geojsonl
+          echo "$(basename "$file"), $(stat -c %s "$file") bytes, from $areas bands of $lakes lakes" >> "$GITHUB_STEP_SUMMARY"
       - name: Build Finland's bands of depth
         if: inputs.lakes == 'finland'
         run: |
