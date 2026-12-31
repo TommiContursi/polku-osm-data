@@ -112,9 +112,9 @@ jobs:
           mkdir depths
           python -m tools.osm_data.charted_depths lines.geojsonl
           file="depths/traficom-$(date -u +%Y%m%d).pmtiles"
-          # (to about a pixel at zooms 10 and 11, and to about 2 m at 12, which closer zooms are drawn from)
-          tippecanoe -q -P -o "$file" -l contours -Z10 -z12 -D10 -T d:int --coalesce --reorder \
-            --no-tile-size-limit --no-feature-limit --simplification=2 --simplification-at-maximum-zoom=2 lines.geojsonl
+          # (to about a pixel at zooms 10 and 11, and to about 1 m at 12, which every closer zoom is drawn from)
+          tippecanoe -q -P -o "$file" -l contours -Z10 -z12 -D10 -d13 -T d:int --coalesce --reorder \
+            --no-tile-size-limit --no-feature-limit --simplification=2 --simplification-at-maximum-zoom=1 lines.geojsonl
           echo "$(basename "$file"), $(stat -c %s "$file") bytes, from $(wc -l < lines.geojsonl) contours" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the world's sea from afar
         if: inputs.lakes == 'world'
