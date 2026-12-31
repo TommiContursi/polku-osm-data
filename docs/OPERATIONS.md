@@ -602,7 +602,7 @@ plane is made from © Kartverket's data (CC BY 4.0), in `LICENSE.txt`.
 
 `lake-depths.yml`, by hand, builds one file of vector tiles for Polku's map: Ontario's lake depth contours (Polku #2005,
 about 23 MB), Finland's lakes in four bands of depth (Polku #1293, about 13 MB), or the world's sea in rough bands and
-lines for zooms 3–7 (Polku #1736, `sea_depths.py`). With **upload** it goes on R2 as
+lines for zooms 0–7 (Polku #1736, `sea_depths.py`). With **upload** it goes on R2 as
 `polku-lake-depths/ontario-<date>.pmtiles`, `finland-<date>.pmtiles` or `world-<date>.pmtiles`. There's no pointer:
 Polku's `js/config.js` names the file and its size, so taking a new one into use, or going back, is a change there.
 Contains information licensed under the Open Government Licence – Ontario. Finland's lakes: © Syke, CC BY 4.0. The sea: GEBCO Compilation Group (2026) GEBCO 2026 Grid; EMODnet Bathymetry

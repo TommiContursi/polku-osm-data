@@ -74,7 +74,7 @@ class SeaDepths(unittest.TestCase):
             g.flush()
             (x0, y0), (x1, y1) = sea_depths.mercator(np.array([[-180, 71], [-177.5, 72]]))
             with mock.patch.object(sea_depths.pyogrio.raw, 'read', return_value=(None, None, shapely.to_wkb([shapely.box(x0, y0, x1, y1)]))):
-                text = sea_depths.cut((heights, '', sea_depths.TIERS[1], -180, 85))
+                text = sea_depths.cut((heights, '', sea_depths.TIERS[2], -180, 85))
             its = [json.loads(line) for line in text.splitlines()]
             self.assertEqual({(f['tippecanoe']['layer'], f['properties']['d']) for f in its}, {('areas', 200)})
             west, _, east, _ = shapely.union_all([shapely.from_geojson(json.dumps(f['geometry'])) for f in its]).bounds
@@ -89,7 +89,7 @@ class SeaDepths(unittest.TestCase):
             half = sea_depths.HALF
             water = shapely.box(0, half - sea_depths.SQUARE, sea_depths.SQUARE, half)
             with mock.patch.object(sea_depths.pyogrio.raw, 'read', return_value=(None, None, shapely.to_wkb([water]))):
-                text = sea_depths.cut((heights, '', sea_depths.TIERS[1], 0, 85))
+                text = sea_depths.cut((heights, '', sea_depths.TIERS[2], 0, 85))
             north = max(shapely.from_geojson(json.dumps(json.loads(line)['geometry'])).bounds[3] for line in text.splitlines())
             self.assertAlmostEqual(north, 85.051129, 5)
 

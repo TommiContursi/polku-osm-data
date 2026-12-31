@@ -24,7 +24,7 @@ from scipy import ndimage
 CELL = 120  # the grid's cells in a degree
 # the zooms, how many of the grid's cells go into one there, the degrees cut at a time, and the depths of its lines
 DEPTHS = [10, 20, 50, 100, 200, 500, 1000, 2000, 3000, 4000, 5000, 6000]
-TIERS = [((3, 4), 8, 40, [20, 50, 200, 1000, 2000, 4000, 6000]), ((5, 6), 2, 20, DEPTHS), ((7, 7), 1, 20, DEPTHS)]
+TIERS = [((0, 2), 24, 40, [20, 200, 1000, 2000, 4000, 6000]), ((3, 4), 8, 40, [20, 50, 200, 1000, 2000, 4000, 6000]), ((5, 6), 2, 20, DEPTHS), ((7, 7), 1, 20, DEPTHS)]
 PAD = 24  # a cut's extra cells on every side, past what the smoothing reaches
 NORTH = 85  # (the squares' first edge; web Mercator's end, HALF, is a little past it)
 HALF = 20037508.342789244  # m from the map's middle to its edge
