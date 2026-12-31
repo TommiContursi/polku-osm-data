@@ -9,9 +9,9 @@ import sys
 
 import numpy as np
 import shapely
-from shapely.geometry import mapping, shape
+from shapely.geometry import shape
 
-from tools.osm_data.lake_depths import SHORE
+from tools.osm_data.lake_depths import lakes
 
 LIMITS = (1.45, 2.95, 10)  # m (the depths are rounded to 0.1 m: 5 ft is 1.5)
 GAP, SHARE = 0.0006, 0.05  # a contour whose ends are this near, in degrees or of its length, is closed there
@@ -48,8 +48,15 @@ def bands(outline, lines, depths):
     if not len(polygons):
         return {}  # (contours that say nothing of an area: the lake stays without, not all of it shallow)
     low, parent = least(polygons, found, depths)
-    own = [shapely.difference(p, shapely.union_all(polygons[parent == n])) if (parent == n).any() else p for n, p in enumerate(polygons)]
     band = np.searchsorted(LIMITS, low, side='right') + 1
+    # only the rings where the band changes: most of a deep lake's are in one band
+    kept = np.zeros(len(polygons), dtype=bool)
+    for n, up in enumerate(parent):
+        if up >= 0 and not kept[up]:
+            parent[n] = up = parent[up]
+        kept[n] = band[n] != (band[up] if up >= 0 else 1)
+    polygons, band, parent = polygons[kept], band[kept], np.where(parent >= 0, np.cumsum(kept)[parent] - 1, -1)[kept]
+    own = [shapely.difference(p, shapely.union_all(polygons[parent == n])) if (parent == n).any() else p for n, p in enumerate(polygons)]
     areas, over = {}, shapely.union_all([p for p, c in zip(own, band) if c == 1])
     for c in (2, 3, 4):
         here = shapely.union_all([p for p, k in zip(own, band) if k == c])
@@ -70,15 +77,14 @@ def main(index, source, output):
     features = [json.loads(line) for line in source]
     lines = np.array([shapely.linestrings(f['geometry']['coordinates']) for f in features], dtype=object)
     depths = np.array([f['properties']['depth_abs_m'] for f in features])
-    near, lake = shapely.STRtree(outlines).query(lines, predicate='dwithin', distance=SHORE)
+    lake = np.array([-1 if i is None else i for i in lakes(shapely.line_interpolate_point(lines, 0.5, normalized=True), outlines)])
     drawn = 0
     for i, outline in enumerate(outlines):
-        mine = near[lake == i]
-        areas = bands(outline, lines[mine], depths[mine]) if len(mine) else {}
+        mine = lake == i
+        areas = bands(outline, lines[mine], depths[mine]) if mine.any() else {}
         drawn += bool(areas)
         for c, area in sorted(areas.items()):
-            json.dump({'type': 'Feature', 'properties': {'c': c}, 'geometry': mapping(flat(area))}, output, separators=(',', ':'))
-            output.write('\n')
+            output.write(f'{{"type":"Feature","properties":{{"c":{c}}},"geometry":{shapely.to_geojson(flat(area))}}}\n')
     print(f'{drawn} lakes with depth areas, of {len(outlines)}', file=sys.stderr)
 
 
