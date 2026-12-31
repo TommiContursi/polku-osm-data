@@ -80,6 +80,19 @@ class SeaDepths(unittest.TestCase):
             west, _, east, _ = shapely.union_all([shapely.from_geojson(json.dumps(f['geometry'])) for f in its]).bounds
             np.testing.assert_allclose([west, east], [-180, -177.5], atol=1e-4)
 
+    def test_the_sea_reaches_the_tiles_own_edge_in_the_north(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            heights = f'{tmp}/g.npy'
+            g = np.lib.format.open_memmap(heights, 'w+', 'f2', (180 * sea_depths.CELL, 360 * sea_depths.CELL))  # (sparse on disk)
+            g[:2400, 19200:26400] = -300
+            g.flush()
+            half = sea_depths.HALF
+            water = shapely.box(0, half - sea_depths.SQUARE, sea_depths.SQUARE, half)
+            with mock.patch.object(sea_depths.pyogrio.raw, 'read', return_value=(None, None, shapely.to_wkb([water]))):
+                text = sea_depths.cut((heights, '', sea_depths.TIERS[1], 0, 85))
+            north = max(shapely.from_geojson(json.dumps(json.loads(line)['geometry'])).bounds[3] for line in text.splitlines())
+            self.assertAlmostEqual(north, 85.051129, 5)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -24,16 +24,16 @@ from scipy import ndimage
 CELL = 120  # the grid's cells in a degree
 # the zooms, how many of the grid's cells go into one there, the degrees cut at a time, and the depths of its lines
 DEPTHS = [10, 20, 50, 100, 200, 500, 1000, 2000, 3000, 4000, 5000, 6000]
-TIERS = [((4, 4), 8, 40, [20, 50, 200, 1000, 2000, 4000, 6000]), ((5, 6), 2, 20, DEPTHS), ((7, 7), 1, 20, DEPTHS)]
+TIERS = [((3, 4), 8, 40, [20, 50, 200, 1000, 2000, 4000, 6000]), ((5, 6), 2, 20, DEPTHS), ((7, 7), 1, 20, DEPTHS)]
 PAD = 24  # a cut's extra cells on every side, past what the smoothing reaches
-NORTH = 85  # (web Mercator's end)
+NORTH = 85  # (the squares' first edge; web Mercator's end, HALF, is a little past it)
 HALF = 20037508.342789244  # m from the map's middle to its edge
 K = HALF / 180
 SQUARE = HALF / 64  # OpenStreetMap's water is split on 128 × 128 of these
 
 
 def mercator(xy):
-    return np.column_stack([xy[:, 0] * K, np.degrees(np.log(np.tan(np.pi / 4 + np.radians(np.clip(xy[:, 1], -85.0511, 85.0511)) / 2))) * K])
+    return np.column_stack([xy[:, 0] * K, np.degrees(np.log(np.tan(np.pi / 4 + np.radians(np.clip(xy[:, 1], -86, 86)) / 2))) * K])
 
 
 def degrees(xy):
@@ -119,6 +119,8 @@ def cut(job):
     part = part[rows - rows[0]]
     part = part.reshape(part.shape[0] // by, by, part.shape[1] // by, by).mean(axis=(1, 3))
     (x0, y0), (x1, y1) = mercator(np.array([[w, s], [min(w + side, 180), n]], float))
+    if n == NORTH:
+        y1 = HALF  # (MapLibre draws on over the pole only what reaches the tiles' own edge)
     water = shapely.from_wkb(pyogrio.raw.read(source, bbox=(x0, y0, x1, y1), columns=[])[2])
     depths = smoothed(part, by == 1)
     if depths is None or not len(water):
