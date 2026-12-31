@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The sea's depths far out for Polku's map (Polku #1736), the whole world's at zooms 4–7: bands of depth (`areas`, `d` the
+"""The sea's depths far out for Polku's map (Polku #1736), the whole world's at zooms 0–7: bands of depth (`areas`, `d` the
 least depth in m) and lines (`lines`, `d` their depth), as GeoJSONSeq for lake-depths.yml's tippecanoe.
 
     sea_depths.py grid HEIGHTS.npy GEBCO.tif... -- EMODNET.tif...   the heights averaged on one grid of 1/120°
