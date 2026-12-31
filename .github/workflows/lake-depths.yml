@@ -100,7 +100,7 @@ jobs:
           unzip -q -j source/water.zip -d water && rm -r source
           time python tools/osm_data/sea_depths.py cut heights.npy water/simplified_water_polygons.shp sea.geojsonl
           features=$(wc -l < sea.geojsonl)
-          file="depths/world-$(date -u +%Y%m%d).pmtiles"
+          file="depths/world-$(date -u +%Y%m%d%H%M).pmtiles"
           tippecanoe -q -P -o "$file" -Z0 -z7 -D10 -r1 -T d:int \
             --no-tile-size-limit --no-feature-limit --detect-shared-borders --simplification=3 --simplification-at-maximum-zoom=2 sea.geojsonl
           echo "$(basename "$file"), $(stat -c %s "$file") bytes, from $features bands and lines" >> "$GITHUB_STEP_SUMMARY"

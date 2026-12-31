@@ -31,7 +31,7 @@ class SeaDepths(unittest.TestCase):
         edges = [np.arange(np.floor(a / side), np.ceil(b / side)) * side for a, b in ((x0, x1), (y0, y1))]
         split = [shapely.intersection(water, shapely.box(i - 100, j - 100, i + side + 100, j + side + 100)) for i in edges[0] for j in edges[1]]
         areas = [(d, g) for layer, d, g in bands(self.depths, [p for p in split if not p.is_empty], self.box) if layer == 'areas']
-        self.assertEqual({d for d, _ in areas}, {10, 20})
+        self.assertEqual([d for d, _ in areas], [10, 20])  # (each band whole, not in the water's squares)
         self.assertAlmostEqual(sum(g.area for _, g in areas) / water.area, 1, 3)
         self.assertAlmostEqual(shapely.union_all([g for _, g in areas]).area / water.area, 1, 3)
 

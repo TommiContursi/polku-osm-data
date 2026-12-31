@@ -94,10 +94,10 @@ def shapes(depths, west, north, step, water, box, lines, pixel):
         if bands:
             bands = shapely.make_valid(shapely.transform(np.array(bands), mercator))
             a, b = tree.query(bands, predicate='intersects')
-            for p in shapely.get_parts(shapely.intersection(bands[a], water[b])):
-                for q in shapely.get_parts(p):
-                    if q.geom_type == 'Polygon' and q.area > pixel * pixel:
-                        yield 'areas', low, q
+            # (whole again: the water's squares would be most of a far tile's bytes)
+            for p in shapely.get_parts(shapely.union_all(shapely.intersection(bands[a], water[b]))):
+                if p.geom_type == 'Polygon' and p.area > pixel * pixel:
+                    yield 'areas', low, p
     for depth in lines:
         its = [shapely.LineString(l) for l in found.lines(depth) if len(l) > 1]
         if its:
