@@ -9,7 +9,7 @@ import sys
 
 import numpy as np
 import shapely
-from shapely.geometry import shape
+from shapely.geometry import MultiPolygon, shape
 
 from tools.osm_data.lake_depths import lakes
 
@@ -44,7 +44,7 @@ def least(polygons, found, depths):
 
 def flat(area):
     """The polygons alone: a cut leaves lines and points at its edges, on which the next cut can fail."""
-    return shapely.multipolygons([p for p in shapely.get_parts(shapely.get_parts(area)) if p.geom_type == 'Polygon'])
+    return MultiPolygon([p for p in shapely.get_parts(shapely.get_parts(area)) if p.geom_type == 'Polygon'])
 
 
 def bands(outline, lines, depths):
@@ -61,7 +61,7 @@ def bands(outline, lines, depths):
             parent[n] = up = parent[up]
         kept[n] = band[n] != (band[up] if up >= 0 else 1)
     polygons, band, parent = polygons[kept], band[kept], np.where(parent >= 0, np.cumsum(kept)[parent] - 1, -1)[kept]
-    own = [shapely.difference(p, shapely.union_all(polygons[parent == n])) if (parent == n).any() else p for n, p in enumerate(polygons)]
+    own = [flat(shapely.difference(p, shapely.union_all(polygons[parent == n]))) if (parent == n).any() else p for n, p in enumerate(polygons)]
     areas, over = {}, flat(shapely.union_all([p for p, c in zip(own, band) if c == 1]))
     for c in (2, 3, 4):
         here = flat(shapely.union_all([p for p, k in zip(own, band) if k == c]))
