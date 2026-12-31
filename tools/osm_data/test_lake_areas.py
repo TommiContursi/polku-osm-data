@@ -28,6 +28,23 @@ class LakeAreas(unittest.TestCase):
         self.assertEqual(band_at(areas, 0.75, 0.5), [1])
         self.assertAlmostEqual(sum(a.area for a in areas.values()), 1)  # none over another, and none missing
 
+    def test_a_contour_that_ends_at_the_shore_goes_on_along_it(self):
+        # a steep west shore, where the contours of 2 and 5 m end; the rest of the lake is told by them
+        lake = shapely.box(0, 0, 1, 1)
+        arc = lambda x: shapely.linestrings([(x, 0.0001), (x, 0.9999)])
+        areas = lake_areas.bands(lake, np.array([arc(0.8), arc(0.6)], dtype=object), np.array([2.0, 5.0]))
+        self.assertEqual([band_at(areas, x, 0.5) for x in (0.3, 0.7, 0.9)], [[3], [2], [1]])
+        # one alone doesn't say which side is the deeper: nothing is told deeper than the shore
+        areas = lake_areas.bands(lake, np.array([arc(0.8)], dtype=object), np.array([3.0]))
+        self.assertEqual([band_at(areas, x, 0.5) for x in (0.3, 0.9)], [[1], [1]])
+        # with the contours between 2 and 13 m missing, a ring of 10 m may be a hump: no deeper than the one before it
+        areas = lake_areas.bands(lake, np.array([arc(0.8), arc(0.9), ring(0.1, 0.1, 0.2, 0.2), ring(0.3, 0.3, 0.5, 0.5), ring(0.35, 0.35, 0.45, 0.45)], dtype=object), np.array([2.0, 1.0, 10.0, 9.0, 13.0]))
+        self.assertEqual([band_at(areas, *p) for p in ((0.15, 0.15), (0.32, 0.4), (0.4, 0.4), (0.6, 0.6), (0.85, 0.5))], [[3], [3], [4], [2], [1]])
+
+    def test_outside_a_first_contour_deeper_than_3_m_nothing_is_told(self):
+        areas = lake_areas.bands(shapely.box(0, 0, 1, 1), np.array([ring(0.2, 0.2, 0.8, 0.8)], dtype=object), np.array([6.1]))
+        self.assertEqual([band_at(areas, x, 0.5) for x in (0.1, 0.5)], [[], [3]])
+
     def test_a_shore_with_a_line_among_its_areas_leaves_areas_alone(self):
         shore = shapely.GeometryCollection([shapely.box(0, 0, 1, 1), shapely.linestrings([(1, 0.5), (2, 0.5)])])
         self.assertEqual([p.geom_type for p in lake_areas.flat(shore).geoms], ['Polygon'])
