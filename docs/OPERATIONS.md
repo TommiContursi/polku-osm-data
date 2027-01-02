@@ -373,8 +373,8 @@ keeps them on R2 in `polku-official-routes/` (R2 only). They come from seven pub
 Conservation, Sport Ireland and Outdoor Recreation NI.
 
 - **build**: reads each layer whole, one request at a time, puts the routes in one shape, packs them, and compares every
-  route with what its layer gave (`official_check.py`). On 2027-01-02: 1,668 routes and 236 kB for New Zealand, 1,870 and
-  308 kB for Ireland. The run's summary has the numbers, and lists what was left out and why, the routes that are gone
+  route with what its layer gave (`official_check.py`). On 2027-01-02: 1,668 routes and 263 kB for New Zealand, 1,870 and
+  419 kB for Ireland. The run's summary has the numbers, and lists what was left out and why, the routes that are gone
   since the live release, and the notices that no longer hold.
 - **publish**: uploads the release, reads each file back whole, and makes it live. The seven newest releases stay.
 

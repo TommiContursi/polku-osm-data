@@ -15,7 +15,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.osm_data import official
 
-AWAY, END = 13, 1.5  # m a line may be from the register's, and a part's end
+AWAY, END = 7, 1.5  # m a line may be from the register's, and a part's end
 MOST = 100_000
 DEGREE = 111_319.49  # m
 
@@ -104,8 +104,8 @@ def steps(bits):
         low, high = math.ceil(sector * ways / 32), math.ceil((sector + 1) * ways / 32)
         turn = (low + bits.plain(high - low) - ways // 2) / ways * 2 * math.pi
         heading += turn
-        x += 7.5 * d * math.cos(heading)
-        y += 7.5 * d * math.sin(heading)
+        x += 3.75 * d * math.cos(heading)
+        y += 3.75 * d * math.sin(heading)
         size = next((i for i, limit in enumerate((.12, .5, 1.2)) if abs(turn) < limit), 3)
         turned = size + 3 if size and turn < 0 else size
         yield x, y

@@ -509,21 +509,21 @@ first 8 hexadecimal digits of the page's GUID, and 5e9 more for a bike track.
 y = (latitude − start's) × 111319.49, kx = 111319.49 × cos(the start's latitude). `num(0)` is how many points follow the
 start. The heading h is 0 at first, in radians from east towards north. With pn = 0 before the first point, for each point:
 
-1. d = `num(1 + min(pn, 9))`: the step's length in 7.5 m. pn becomes d's length in bits.
+1. d = `num(1 + min(pn, 9))`: the step's length in 3.75 m. pn becomes d's length in bits.
 2. K = max(8, round(2π × d × 0.8)) directions are possible. First which 32nd of them, S: 5 bits, the highest first, with the
    models `turn[32 × (8 × min(pn, 7) + pt) + t]`, t as in `num`. pt is 7 for the piece's first point, and otherwise comes
    from the last turn (below). Then lo = ceil(S × K / 32), hi = ceil((S + 1) × K / 32), and the direction is
    lo + `uni`(hi − lo).
-3. The turn is (direction − (K >> 1)) / K × 2π, and h += turn. The point is 7.5 × d further: x += 7.5 d cos h, y += 7.5 d sin h.
+3. The turn is (direction − (K >> 1)) / K × 2π, and h += turn. The point is 3.75 × d further: x += 3.75 d cos h, y += 3.75 d sin h.
 4. pt for the next point: by the turn's size, 0 under 0.12, 1 under 0.5, 2 under 1.2, else 3; 3 more if it is negative and
    not under 0.12.
 
 `round(v)` is floor(v + 0.5) everywhere. Cosine and sine only place points, never choose what is read next, so engines that
-round them differently still read the same page. A line is within 13 m of the register's, and its parts' ends are exact
+round them differently still read the same page. A line is within 7 m of the register's, and its parts' ends are exact
 (to 1e-5°).
 
 `official_check.py` reads a release with a decoder of its own and compares every route with what its layer gave: the facts, the
-parts' ends to 1.5 m, and the lines to 13 m both ways. One difference fails the build.
+parts' ends to 1.5 m, and the lines to 7 m both ways. One difference fails the build.
 
 ## NLS background map
 

@@ -8,7 +8,7 @@ import zlib
 
 MAX = 8_000  # bytes a page should have at most, so a view reads few of them and little beside it
 LONG = 0.6  # degrees of latitude's length: a route over it has a page of its own, so that its neighbours' box stays small
-WITHIN, STEP = 7.2, 7.5  # m from the line its kept points may be; their steps' unit
+WITHIN, STEP = 3.6, 3.75  # m from the line its kept points may be; their steps' unit
 END = 42_330  # the mark after the last route
 METRES, TURN = 111_319.49, 2 * math.pi  # in a degree of latitude; a whole turn
 
