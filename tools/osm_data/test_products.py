@@ -81,6 +81,10 @@ class ProductTests(unittest.TestCase):
                 self.assertEqual(rel['center'], {'lon': 0.025, 'lat': -0.01})
                 self.assertEqual(rel['tags']['custom:tag'], 'full tags')
 
+    def test_a_footway_is_a_trail_with_a_hiking_grade_and_not_without_one(self):
+        self.assertIn('trails', builder.products('way', {'highway': 'footway', 'sac_scale': 'hiking'}))
+        self.assertNotIn('trails', builder.products('way', {'highway': 'footway'}))
+
     def test_empty_products_are_declared_without_claiming_failed_extraction(self):
         out, manifest = self.build(OSM)
         for name in ['winter', 'hazards', 'barriers', 'places']:

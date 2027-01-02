@@ -87,7 +87,7 @@ def way_properties(way_id, t, every_cycleway):
     w = width_class(t)
     h = t['highway']
     track = h == 'track'
-    p = {'class': 'track' if track else 'path', 'subclass': h, 'mtb_scale': t.get('mtb:scale'), 'surface': t.get('surface'),
+    p = {'class': 'track' if track else 'path', 'subclass': h, 'mtb_scale': t.get('mtb:scale'), 'sac': t.get('sac_scale'), 'surface': t.get('surface'),
          'bicycle': t.get('bicycle'), 'foot': t.get('foot'), 'access': t.get('access'),
          'brunnel': 'bridge' if yes('bridge') else 'tunnel' if yes('tunnel') else None,
          'osm': way_id, 'trail': h in ('path', 'bridleway') or h in ('footway', 'steps') and t.get('mtb:scale') is not None,
