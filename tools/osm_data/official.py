@@ -132,12 +132,13 @@ def duration(raw, parts, kind):
 
 
 def notice(raw, today):
-    """The register's text where it is about access and still holds, without the sentences that say something has reopened. An
-    event on a weekday and a date without a year is of the nearest year where they fit, and its text goes the day after."""
-    found = ' '.join(s for s in re.split(r'(?<=[.!?])\s+', text(raw) or '') if not REOPENED.search(s))
+    """The register's text, whole, where more of it is about access than that something has reopened, and it still holds. An event
+    on a weekday and a date without a year is of the nearest year where they fit, and its text goes the day after."""
+    words = text(raw)
+    found = ' '.join(s for s in re.split(r'(?<=[.!?])\s+', words or '') if not REOPENED.search(s))
     if not ACCESS.search(found):
         return None
-    for weekday, day, month in ONE_DAY.findall(found):
+    for weekday, day, month in () if 'until further notice' in found.lower() else ONE_DAY.findall(found):
         fits = []
         for year in range(today.year - 11, today.year + 12):
             try:
@@ -148,7 +149,7 @@ def notice(raw, today):
                 fits.append(that)
         if fits and min(fits, key=lambda that: abs(that - today)) < today:
             return None
-    return found
+    return words
 
 
 def doc(sources, today, left):

@@ -185,12 +185,13 @@ class Facts(unittest.TestCase):
             self.assertEqual(official.notice(raw, DAY), raw)
         for raw in hidden:
             self.assertIsNone(official.notice(raw, DAY))
-        self.assertEqual(official.notice('The bridge at A has reopened. The section between B and C remains closed until further notice.', DAY),
-                         'The section between B and C remains closed until further notice.')
+        for raw in ('The bridge at A has reopened. The section between B and C remains closed until further notice.', 'It was closed for repairs. It has reopened.'):
+            self.assertEqual(official.notice(raw, DAY), raw)  # (never the closure without what its keeper says after it)
         self.assertEqual(official.notice('\r\nClosed\xa0 today ', DAY), 'Closed today')
         for day, there in ((date(2026, 9, 1), True), (date(2026, 10, 4), True), (date(2026, 10, 5), False), (date(2028, 1, 1), False)):  # 2026-10-04 is a Sunday
             self.assertEqual(bool(official.notice(rally, day)), there, day)
         for raw, last in (('From Monday 11th January the trail will be closed for tree felling until further notice.', None),
+                          ('As of Monday 11 January the trail is closed until further notice', None),
                           ('Closed from Monday 11 January until Friday 12 February', date(2027, 2, 12)),
                           ('Closed on Sunday 31st January', date(2027, 1, 31))):
             for day in (date(2027, 1, 9), date(2027, 1, 16), date(2027, 1, 31), date(2027, 2, 1), date(2027, 2, 12), date(2027, 2, 13)):
