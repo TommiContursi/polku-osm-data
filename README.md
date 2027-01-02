@@ -6,7 +6,8 @@ paths, lighting, trail details, winter ways, water hazards, river barriers, over
 full-tag inspection, area geometry and the trails as vector tiles for Finland, Sweden, Norway and Estonia, as static
 PMTiles archives at `https://ducksoft.fi/polku-osm/`.
 
-Finland's bus and tram timetables are made here too ([docs/OPERATIONS.md](docs/OPERATIONS.md#timetables)).
+Finland's bus and tram timetables are made here too ([docs/OPERATIONS.md](docs/OPERATIONS.md#timetables)), and so are New
+Zealand's and Ireland's official walking, cycling and paddling routes ([docs/OPERATIONS.md](docs/OPERATIONS.md#official-routes)).
 
 Beside it, `https://ducksoft.fi/polku-routing/` mirrors BRouter's routing data from brouter.de
 ([docs/OPERATIONS.md](docs/OPERATIONS.md#routing-data)).
@@ -33,6 +34,7 @@ Badges show the latest run on `main`. A run by hand or on a schedule only change
 | Routing | [![Routing build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/routing-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/routing-data.yml) | Wed update, daily check | [![Routing promotion](https://github.com/TommiContursi/Polku/actions/workflows/routing-promote.yml/badge.svg?branch=main)](https://github.com/TommiContursi/Polku/actions/workflows/routing-promote.yml) | Thu |
 | Turn files | [![Turn files build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/turns-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/turns-data.yml) | after each routing run | — |  |
 | Timetables | [![Timetables build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/transit-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/transit-data.yml) | daily | — |  |
+| Official routes | [![Official routes build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/official-routes.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/official-routes.yml) | weekly (Sat) | — |  |
 | NLS map | [![NLS map build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/mml-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/mml-data.yml) | by hand | [![NLS map promotion](https://github.com/TommiContursi/Polku/actions/workflows/mml-promote.yml/badge.svg?branch=main)](https://github.com/TommiContursi/Polku/actions/workflows/mml-promote.yml) | by hand |
 | Terrain | [![Terrain build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/terrain-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/terrain-data.yml) | by hand | [![Terrain promotion](https://github.com/TommiContursi/Polku/actions/workflows/terrain-promote.yml/badge.svg?branch=main)](https://github.com/TommiContursi/Polku/actions/workflows/terrain-promote.yml) | by hand |
 | Base map | [![Base map build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/basemap-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/basemap-data.yml) | 2nd of month | [![Base map promotion](https://github.com/TommiContursi/Polku/actions/workflows/basemap-promote.yml/badge.svg?branch=main)](https://github.com/TommiContursi/Polku/actions/workflows/basemap-promote.yml) | 4th of month |
@@ -43,7 +45,7 @@ Badges show the latest run on `main`. A run by hand or on a schedule only change
 | Water tiles | [![Water tiles build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-data.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-data.yml) | Fri | — |  |
 | Water tiles, the world | [![World water tiles build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-world.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/water-world.yml) | 5th of Mar, Jun, Sep, Dec | — |  |
 | Lake depths | [![Lake depths build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/lake-depths.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/lake-depths.yml) | By hand | — |  |
-| Alerts | [![Alerts build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/osm-data-alerts.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/osm-data-alerts.yml) | after a failed OSM, routing, turn files or timetables run | — |  |
+| Alerts | [![Alerts build](https://github.com/TommiContursi/polku-osm-data/actions/workflows/osm-data-alerts.yml/badge.svg?branch=main)](https://github.com/TommiContursi/polku-osm-data/actions/workflows/osm-data-alerts.yml) | after a failed OSM, routing, turn files, timetables or official routes run | — |  |
 
 Schedules are in each workflow. Polku's badges show only while Polku is public.
 

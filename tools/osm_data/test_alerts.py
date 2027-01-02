@@ -199,6 +199,8 @@ class AlertTests(unittest.TestCase):
         data=event();data['workflow_run']['event']='workflow_run';self.assertIsNone(alerts.classify(data,REPO))
         timetables=event('update',workflow='transit-data.yml',prefix='Timetables / ')
         self.assertEqual(alerts.classify(timetables,REPO)['kind'],'transit-update')
+        official=event('update',workflow='official-routes.yml',prefix='Official routes / ')
+        self.assertEqual(alerts.classify(official,REPO)['kind'],'official-update')
 
     def test_webhook_uses_dynamic_run_name_and_workflow_path(self):
         data=event('check');del data['workflow_run']['display_title'];del data['workflow_run']['path']

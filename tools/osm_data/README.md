@@ -437,6 +437,94 @@ count and then pairs of `u`, a value and how many times:
 every day, both ways, and every cell with the country. It names the packages to doubt, for a second build where they keep
 their last timetable; one difference then fails the build.
 
+## Official routes
+
+`official.py` makes them weekly from the registers' own services, the `SOURCES` in it: New Zealand's walks and bike tracks
+(Department of Conservation), Ireland's National Trails Register (Sport Ireland) and Northern Ireland's trails (Outdoor
+Recreation NI). On the host, in `polku-official-routes/`:
+
+- `current.json`: the live release's manifest, `{"schema": 1, "release": "20270109T053700Z", "regions": {"nz": {"pages":
+  [[bytes, west, south, east, north, type, type…], …]}, "ie": …}, "files": [{"path", "bytes", "sha256"}, …]}`.
+  A page's offset in its region's file is the sum of the sizes before it. Its box holds its routes whole, rounded outwards
+  to 0.01°, and never crosses the 180° line. Its types are the routes' types in it.
+- `releases/<release>/nz.dat` and `ie.dat` (the whole island): a region's pages, one after another. Each is read with one
+  Range, or the file whole.
+- `releases/<release>/report.json`: the numbers, and what was left out and why. `manifest.json`: the same as `current.json`.
+
+A route is in one page, whole. Neighbouring routes share a page of at most 8,000 bytes. A route over 67 km from end to end of
+its box has its own, which can be larger, and shares it only with a route on the very same line.
+
+**A page** (numbers are big-endian):
+
+| Bytes | What |
+|---|---|
+| 4 | how many bytes of the page follow |
+| 1 | the format: 1 |
+| 2 | bytes of facts |
+| | the facts: a zlib stream of JSON, UTF-8 |
+| the rest | the lines: one range-coded stream |
+
+The facts are `{"made": "2027-01-09", "rows": [[type, id, name, grade, time, dogs, shape, up, ground, page, notice], …]}`.
+`made` is the day the services were read. Nulls at the end of a row are left out. `type` is LIPAS's number for the
+kind of route, `up` whole metres, `page` the address of the keeper's page; the other facts are the register's words.
+`id` is 1e10 × the register (1 DOC, 2 Sport Ireland, 3 Outdoor Recreation NI) + its number there. For DOC that is the
+first 8 hexadecimal digits of the page's GUID, and 5e9 more for a bike track.
+
+**The range coder**, as its reader sees it (32 bits, the high byte first):
+
+- Start: `range` = 2³²−1, `code` = the first 4 bytes. A byte past the end is 0 (zeros at the end aren't written).
+- After every step, while `range` < 2²⁴: `range` ×= 256, `code` = `code` × 256 + the next byte.
+- **A bit with a model.** A model is two numbers of 16 bits, `a` and `b`, both 32768 at the start of a page.
+  `p` = (a + b) >> 1, `bound` = (range >> 16) × p. If `code` < `bound` the bit is 0: `range` = `bound`, `a` += (65535 − a) >> 4,
+  `b` += (65535 − b) >> 7. Otherwise it is 1: `code` −= `bound`, `range` −= `bound`, `a` −= a >> 4, `b` −= b >> 7.
+- **One of m, without a model** (`uni`): with m < 2 it is 0 and nothing is read. Otherwise `r` = range div m,
+  value = min(m − 1, code div r), `code` −= value × r, `range` = r.
+
+**Numbers.** `num(c)` is a number from 0 in context c, which has models of its own (256 places each; 40 contexts):
+
+1. Its length in bits, 0–31, as 5 bits, the highest first. Each bit's model is at place t, where t starts at 1 and
+   becomes 2t + bit. Length 0 is the number 0.
+2. After its highest bit, which is 1, the next is a bit with the model at 32 + 6 × length, the one after that at
+   32 + 6 × length + 2 + the bit before it, and the others are `uni(2)`.
+
+`signed(c)` is a `num(c)` n: n / 2 if n is even, −(n + 1) / 2 if odd.
+
+**The lines**, in the order of the rows:
+
+1. `num(20)`: the number of routes, the same as the rows. Then for each route `num(23)`, its parts, and for each part:
+2. `num(24)`: its pieces. They follow one another: a piece starts at the point where the one before it ended, and that point
+   is there once. A piece begins with a bit with the model `flag[0]`.
+   - **1, a piece that came earlier in the page**: `num(25)` pieces back (1 is the last new one; only new pieces count), and
+     a bit with the model `flag[1]`, 1 if its points are in the opposite order.
+   - **0, a new piece**: if it is the part's first, its start is `signed(21)` and `signed(22)`, longitude and latitude in
+     1e-5°, each the difference from the last start coded this way in the page (from 0, 0). Then its points, below.
+3. `signed(26)`, `signed(27)`: the part's last point, longitude and latitude in 1e-5°, less the decoded one's, which is
+   rounded to 1e-5° first. `signed(28)`, `signed(29)`: the same for its first point. The corrected points replace the
+   decoded ones in this part only: a piece used again later is as it was decoded.
+4. After the last route: `uni(65536)` = 42330, the end mark. Anything else means a damaged page. A reader also refuses
+   any count (`num` 20, 23, 24 and a piece's points) over 100,000, a piece from before the page's first, and a page that needs
+   over 16 bytes past its end: nonsense could otherwise go on for hours.
+
+**A new piece's points** are steps from its start, in metres on a plane: x = (longitude − start's) × kx and
+y = (latitude − start's) × 111319.49, kx = 111319.49 × cos(the start's latitude). `num(0)` is how many points follow the
+start. The heading h is 0 at first, in radians from east towards north. With pn = 0 before the first point, for each point:
+
+1. d = `num(1 + min(pn, 9))`: the step's length in 3.75 m. pn becomes d's length in bits.
+2. K = max(8, round(2π × d × 0.8)) directions are possible. First which 32nd of them, S: 5 bits, the highest first, with the
+   models `turn[32 × (8 × min(pn, 7) + pt) + t]`, t as in `num`. pt is 7 for the piece's first point, and otherwise comes
+   from the last turn (below). Then lo = ceil(S × K / 32), hi = ceil((S + 1) × K / 32), and the direction is
+   lo + `uni`(hi − lo).
+3. The turn is (direction − (K >> 1)) / K × 2π, and h += turn. The point is 3.75 × d further: x += 3.75 d cos h, y += 3.75 d sin h.
+4. pt for the next point: by the turn's size, 0 under 0.12, 1 under 0.5, 2 under 1.2, else 3; 3 more if it is negative and
+   not under 0.12.
+
+`round(v)` is floor(v + 0.5) everywhere. Cosine and sine only place points, never choose what is read next, so engines that
+round them differently still read the same page. A line is within 7 m of the register's, and its parts' ends are exact
+(to 1e-5°).
+
+`official_check.py` reads a release with a decoder of its own and compares every route with what its layer gave: the facts, the
+parts' ends to 1.5 m, and the lines to 7 m both ways. One difference fails the build.
+
 ## NLS background map
 
 `mml.py` copies the National Land Survey's background-map vector tiles (docs/OPERATIONS.md). A release has one

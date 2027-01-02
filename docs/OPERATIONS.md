@@ -366,12 +366,41 @@ gh workflow run transit-data.yml -f live=20270113T061500Z
 The next day's build goes on from there. On a pull request the whole country is built and compared, and nothing uploaded.
 The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#timetables).
 
+## Official routes
+
+`official-routes.yml` makes the official routes of New Zealand and of the island of Ireland every Saturday at 05:37 UTC and
+keeps them on R2 in `polku-official-routes/` (R2 only). They come from seven public layers of the Department of
+Conservation, Sport Ireland and Outdoor Recreation NI.
+
+- **build**: reads each layer whole, one request at a time, puts the routes in one shape, packs them, and compares every
+  route with what its layer gave (`official_check.py`). On 2027-01-02: 1,658 routes and 262 kB for New Zealand, 1,873 and
+  422 kB for Ireland. The run's summary has the numbers, and lists what was left out and why, the routes that are gone
+  since the live release, and the notices that no longer hold.
+- **publish**: uploads the release, reads each file back whole, and makes it live. The seven newest releases stay.
+
+**What stops a release:** a layer that doesn't answer twice, five minutes apart, or has clearly fewer features than usual
+(`SOURCES`); a kind of trail or a difficulty that `official.py` doesn't know; two routes with one number; over 200 routes
+without a name in New Zealand, whose names come from layers that DOC no longer keeps up; or one difference in the comparison.
+The live release then stays, and a `watch` issue opens.
+
+**Back to an earlier release:** run the workflow with its name in **live**, such as `20270109T053700Z`:
+
+```sh
+gh workflow run official-routes.yml -f live=20270109T053700Z
+```
+
+The next Saturday's build goes on from there. On a pull request both regions are built and compared, and nothing uploaded.
+The format is in [tools/osm_data/README.md](../tools/osm_data/README.md#official-routes).
+
 ## Licensing
 
 Each release carries OSM's attribution and the ODbL link in `LICENSE.txt`, the manifest and
 the archives' metadata. Geofabrik is recorded as the extract provider. The routing manifest carries OSM's
 attribution, BRouter's, Sonny's (CC BY 4.0, https://sonny.4lima.de) and CIAT's citation for SRTM south of 60°N;
-the turn files' manifest carries the same. The timetables name each package's publisher and its operators in their pages. The `nls` product carries NLS's credit and CC BY 4.0 (NLS surface, below).
+the turn files' manifest carries the same. The timetables name each package's publisher and its operators in their pages. The official routes are under CC BY 4.0
+("Crown Copyright: Department of Conservation Te Papa Atawhai" and the year; "Sport Ireland") and the Open Government Licence
+("Contains Outdoor Recreation Northern Ireland data"); whoever shows them gives these credits and says that the lines are
+simplified and from which day they are (`made` in each page). The `nls` product carries NLS's credit and CC BY 4.0 (NLS surface, below).
 
 ## NLS background map
 

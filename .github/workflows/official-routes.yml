@@ -1,0 +1,88 @@
+name: Polku official routes
+run-name: Official routes / ${{ github.event_name == 'pull_request' && 'test' || inputs.live && 'live' || 'update' }}
+
+# New Zealand's and the island of Ireland's official routes, weekly: the registers' services read whole, packed, compared
+# with what they gave by official_check.py, and only then uploaded to polku-official-routes on R2 and made live. A pull
+# request builds and compares them and uploads nothing.
+on:
+  schedule:
+    - cron: '37 5 * * 6' # Saturday, when no other product but the daily timetables is made
+  workflow_dispatch:
+    inputs:
+      live:
+        description: An earlier release to make live again, such as 20270109T053700Z, instead of a new build
+        type: string
+  pull_request:
+    paths: [tools/osm_data/official*, tools/osm_data/test_official.py, .github/workflows/official-routes.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('official-routes-pr-{0}', github.event.pull_request.number) || 'official-routes' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: ${{ !inputs.live }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Build from the registers' services
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+        run: |
+          set -o pipefail
+          python tools/osm_data/official.py build official | tee build.txt
+      - name: Compare every route with what its register gave
+        run: |
+          set -o pipefail
+          python tools/osm_data/official_check.py official | tee check.txt
+      - name: The numbers
+        if: ${{ !cancelled() }}
+        run: |
+          { echo '### Official routes'; echo '```'; cat build.txt check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: ${{ !cancelled() }} # one with differences too, to look at: only a build that passes is published
+        with:
+          name: official-routes-release
+          path: official/release/
+          retention-days: 3
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (needs.build.result == 'success' || inputs.live && needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: osm-data-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.3'
+      - name: Install pinned R2 dependencies
+        run: python -m pip install --require-hashes -r tools/osm_data/r2-requirements.txt
+      - if: ${{ !inputs.live }}
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: official-routes-release
+          path: release
+      - name: Upload the release and make it live, or an earlier one live again
+        env:
+          LIVE: ${{ inputs.live }}
+          OSM_ALLOW_PUBLISH: 'true'
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$LIVE" ]; then python tools/osm_data/official.py live "$LIVE"; else python tools/osm_data/official.py publish release; fi
