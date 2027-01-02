@@ -24,7 +24,11 @@ contributors, and is available under the Open Database License 1.0
 (https://opendatacommons.org/licenses/odbl/1-0/). Each published release
 carries that notice in its LICENSE.txt. The country outlines in data/ come
 from Geofabrik's extracts of OpenStreetMap, and Finland's border from
-OpenStreetMap itself; they are under the same licence.
+OpenStreetMap itself; they are under the same licence. The official routes of
+New Zealand and Ireland are not OpenStreetMap's: they are made from data of the
+Department of Conservation Te Papa Atawhai (Crown Copyright, CC BY 4.0), Sport
+Ireland (CC BY 4.0) and Outdoor Recreation Northern Ireland (Open Government
+Licence), with their lines simplified.
 Third-party code, data and other material remain the property of their
 respective rights holders and are governed by their own licences, among them
 the pinned Python dependencies in tools/osm_data/*requirements.txt. Nothing in
