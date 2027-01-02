@@ -105,7 +105,7 @@ LICENSE = {
     'name': 'Open Database License 1.0',
     'url': 'https://opendatacommons.org/licenses/odbl/1-0/',
 }
-PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'barriers': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12, 'eateries': 12, 'districts': 12}
+PRODUCT_ZOOMS = {'trails': 13, 'winter': 12, 'hazards': 11, 'barriers': 11, 'places': 12, 'inspection': 14, 'wetlands': 12, 'points': 12, 'eateries': 12, 'signals': 12, 'districts': 12}
 # Finland's NLS surface estimates (Polku #1799): only when a sidecar is given, so not one of every country's products
 ZOOMS = {**PRODUCT_ZOOMS, 'nls': 12}
 NLS_LICENSE = {'name': 'Creative Commons Attribution 4.0', 'url': 'https://creativecommons.org/licenses/by/4.0/'}
@@ -191,14 +191,16 @@ EATERY_KINDS = (
     ('restaurant', _is('amenity', 'restaurant', 'fast_food', 'food_court')),
     ('bar', _is('amenity', 'pub', 'bar', 'biergarten')),
 )
-PLACE_PRODUCTS = {'points': tuple(kind for kind, _ in POINT_KINDS), 'eateries': tuple(kind for kind, _ in EATERY_KINDS)}
+# Traffic lights (Polku #3626), on their own as the eateries: read only by who asks for them. A crossing has several.
+SIGNAL_KINDS = (('traffic_signals', lambda t: 'traffic_signals' in {t.get('highway'), t.get('crossing')}),)
+PLACE_PRODUCTS = {name: tuple(kind for kind, _ in kinds) for name, kinds in (('points', POINT_KINDS), ('eateries', EATERY_KINDS), ('signals', SIGNAL_KINDS))}
 
 
 def point_kind(tags):
     """An object's kind of place, or None: none takes a place you may not use, nor drinking water marked undrinkable."""
     if tags.get('access') in {'private', 'no'} or tags.get('drinking_water') == 'no' and tags.get('amenity') == 'drinking_water':
         return None
-    return next((kind for kind, test in (*POINT_KINDS, *EATERY_KINDS) if test(tags)), None)
+    return next((kind for kind, test in (*POINT_KINDS, *EATERY_KINDS, *SIGNAL_KINDS) if test(tags)), None)
 
 
 def place_product(kind):
@@ -217,12 +219,9 @@ EATERY_TAGS = {'name', 'opening_hours', 'seasonal', 'access'}
 
 
 def point_record(element, kind, lon, lat):
-    """A place in the points or the eateries product: its kind, one point (a way's or a relation's centre, to about a metre)
+    """A place in one of the PLACE_PRODUCTS: its kind, one point (a way's or a relation's centre, to about a metre)
     and the tags it keeps."""
-    if place_product(kind) == 'eateries':
-        kept, prefixes = EATERY_TAGS, ()
-    else:
-        kept, prefixes = FUEL_TAGS if kind == 'fuel' else POINT_TAGS, POINT_PREFIXES
+    kept, prefixes = {'eateries': (EATERY_TAGS, ()), 'signals': ((), ())}.get(place_product(kind), (FUEL_TAGS if kind == 'fuel' else POINT_TAGS, POINT_PREFIXES))
     return {'type': element['type'], 'id': element['id'], 'kind': kind, 'lon': round(lon, 5), 'lat': round(lat, 5),
             'tags': {k: v for k, v in element['tags'].items() if k in kept or k.startswith(prefixes)}}
 
@@ -359,7 +358,8 @@ Point records are places by kind (builder.py's POINT_KINDS), each one point
 (a node, or a way's or a relation's centre) with its kind and the tags in
 POINT_TAGS; the manifest's points record lists the kinds the release keeps.
 Eatery records are the same for cafés, restaurants, pubs and bars
-(EATERY_KINDS), with the tags in EATERY_TAGS.
+(EATERY_KINDS), with the tags in EATERY_TAGS. Signal records are the traffic
+lights (SIGNAL_KINDS), without tags.
 
 Road/path relation records contain only the eligible way members present in each tile. Overnight place records retain their original member references and roles.
 member_count is the original relation member count; each member's index is

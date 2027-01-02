@@ -240,6 +240,17 @@ class ProductTests(unittest.TestCase):
                 expected['shop'] = shop
             self.assertEqual(point['tags'], expected)
 
+    def test_signals_are_the_traffic_lights_without_tags(self):
+        node = lambda i, *tags: f'<node id="{i}" lon="{0.001 * (i - 49)}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
+        nodes = (node(50, ('highway', 'traffic_signals'), ('traffic_signals', 'signal')) + node(51, ('highway', 'crossing'), ('crossing', 'traffic_signals'))
+                 + node(52, ('highway', 'crossing'), ('crossing', 'uncontrolled')) + node(53, ('amenity', 'toilets')))
+        out, manifest = self.build(OSM.replace('  <way id="10">', nodes + '  <way id="10">'))
+        self.assertEqual((manifest['datasets']['signals']['zoom'], manifest['datasets']['signals']['kinds']), (12, ['traffic_signals']))
+        self.assertEqual(sorted(self.tile(out, 'signals', 12), key=lambda e: e['id']),
+                         [{'type': 'node', 'id': i, 'kind': 'traffic_signals', 'lon': lon, 'lat': -0.005, 'tags': {}} for i, lon in ((50, 0.001), (51, 0.002))])
+        self.assertEqual([e['id'] for e in self.tile(out, 'points', 12)], [53])
+        self.assertIn(50, [e['id'] for e in self.tile(out, 'inspection', 14) if e['type'] == 'node'])
+
     def test_points_are_places_by_kind_each_one_point_with_the_tags_its_card_reads(self):
         node = lambda i, lon, *tags: f'<node id="{i}" lon="{lon}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
         nodes = (node(50, 0.001, ('leisure', 'firepit')) + node(51, 0.002, ('amenity', 'bbq')) + node(52, 0.003, ('natural', 'spring'), ('drinking_water', 'yes'))
