@@ -211,6 +211,7 @@ POINT_TAGS = {'name', 'name:fi', 'name:sv', 'name:en', 'ref', 'operator', 'openi
               'wheelchair', 'drinking_water', 'fireplace', 'toilets', 'toilets:disposal', 'wc', 'shelter_type', 'check_date',
               'survey:date', 'phone', 'contact:phone', 'website', 'contact:website', 'emergency', 'defibrillator:location', 'indoor',
               'beds', 'reservation', 'capacity', 'covered', 'information', 'tower:type', 'ele', 'height', 'network', 'rental'}
+FUEL_TAGS = POINT_TAGS | {'shop'}  # A pump's opening hours don't say whether it has a shop.
 POINT_PREFIXES = ('service:bicycle:', 'socket:')
 EATERY_TAGS = {'name', 'opening_hours', 'seasonal', 'access'}
 
@@ -218,7 +219,10 @@ EATERY_TAGS = {'name', 'opening_hours', 'seasonal', 'access'}
 def point_record(element, kind, lon, lat):
     """A place in the points or the eateries product: its kind, one point (a way's or a relation's centre, to about a metre)
     and the tags it keeps."""
-    kept, prefixes = (EATERY_TAGS, ()) if place_product(kind) == 'eateries' else (POINT_TAGS, POINT_PREFIXES)
+    if place_product(kind) == 'eateries':
+        kept, prefixes = EATERY_TAGS, ()
+    else:
+        kept, prefixes = FUEL_TAGS if kind == 'fuel' else POINT_TAGS, POINT_PREFIXES
     return {'type': element['type'], 'id': element['id'], 'kind': kind, 'lon': round(lon, 5), 'lat': round(lat, 5),
             'tags': {k: v for k, v in element['tags'].items() if k in kept or k.startswith(prefixes)}}
 
