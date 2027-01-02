@@ -205,6 +205,14 @@ class ProductTests(unittest.TestCase):
         self.assertEqual({k: measured[k] for k in ('features', 'named_by_the_map', 'numbered', 'unassembled')},
                          {'features': 2, 'named_by_the_map': 1, 'numbered': 1, 'unassembled': 1})
 
+    def test_a_place_closed_for_good_is_none_but_a_sight_stays(self):
+        gone = [{'disused': 'yes'}, {'abandoned': 'yes'}]
+        for tags in ({'amenity': 'restaurant'}, {'amenity': 'drinking_water'}, {'shop': 'kiosk'}, {'tourism': 'wilderness_hut'}):
+            self.assertIsNotNone(builder.point_kind({**tags, 'disused': 'no'}))
+            self.assertEqual([builder.point_kind({**tags, **g}) for g in gone], [None, None], tags)
+        self.assertEqual([builder.point_kind({'building': 'bunker', **g}) for g in gone], ['bunker', 'bunker'])
+        self.assertEqual(builder.point_kind({'tourism': 'hotel', 'historic': 'ruins', 'abandoned': 'yes'}), 'sight')
+
     def test_eateries_are_a_product_of_their_own_and_an_object_is_in_one_of_the_two(self):
         node = lambda i, *tags: f'<node id="{i}" lon="{0.001 * (i - 49)}" lat="-0.005">' + ''.join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + '</node>'
         nodes = (node(50, ('amenity', 'cafe'), ('name', 'Kahvila'), ('opening_hours', 'Mo-Fr 08:00-16:00'), ('website', 'https://example.com'), ('cuisine', 'coffee_shop'), ('socket:schuko', '1'))

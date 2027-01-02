@@ -194,11 +194,17 @@ EATERY_KINDS = (
 PLACE_PRODUCTS = {'points': tuple(kind for kind, _ in POINT_KINDS), 'eateries': tuple(kind for kind, _ in EATERY_KINDS)}
 
 
+# What's still worth going to once it's disused or abandoned
+SIGHTS = {'viewpoint', 'cave', 'tarpit', 'bunker', 'sight', 'waterfall'}
+
+
 def point_kind(tags):
-    """An object's kind of place, or None: none takes a place you may not use, nor drinking water marked undrinkable."""
+    """An object's kind of place, or None: none takes a place you may not use, one closed for good, nor drinking water
+    marked undrinkable."""
     if tags.get('access') in {'private', 'no'} or tags.get('drinking_water') == 'no' and tags.get('amenity') == 'drinking_water':
         return None
-    return next((kind for kind, test in (*POINT_KINDS, *EATERY_KINDS) if test(tags)), None)
+    gone = 'yes' in (tags.get('disused'), tags.get('abandoned'))
+    return next((kind for kind, test in (*POINT_KINDS, *EATERY_KINDS) if test(tags) and (kind in SIGHTS or not gone)), None)
 
 
 def place_product(kind):
