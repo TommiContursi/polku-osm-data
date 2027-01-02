@@ -247,13 +247,24 @@ def climbs(lines, terrain):
         if not np.isfinite(ele).all():
             out.append(None)
             continue
-        up = down = 0
-        was = ele[0]
-        for e in ele.tolist():
-            if abs(e - was) > 2:
-                up, down, was = up + max(0, e - was), down + max(0, was - e), e
-        out.append([round(up), round(down)])
+        out.append([round(m) for m in up_and_down(ele.tolist())])
     return out
+
+
+def up_and_down(ele, rise=2):
+    """Metres up and down: a rise or a fall of more than `rise` counts whole, from its lowest point to its highest."""
+    up = down = way = 0
+    lo = hi = ele[0]
+    for e in ele:
+        if way <= 0 and e - lo > rise:
+            up, hi, way = up + e - lo, e, 1
+        elif way >= 0 and hi - e > rise:
+            down, lo, way = down + hi - e, e, -1
+        elif way >= 0 and e > hi:
+            up, hi = up + (e - hi if way else 0), e
+        elif way <= 0 and e < lo:
+            down, lo = down + (lo - e if way else 0), e
+    return up, down
 
 
 def on_grid(point):
