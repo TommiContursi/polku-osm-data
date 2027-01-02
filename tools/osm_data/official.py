@@ -32,10 +32,10 @@ NZ = 'https://services1.arcgis.com/3JjYDyG3oajxU6HO/arcgis/rest/services/'
 SOURCES = {
     'nz-walk': (NZ + 'DOC_WebsiteWalkingandTrampingLns_DTO/FeatureServer/0', 'DIFFICULTY,EPISERVERGUID', True, 1300),
     'nz-bike': (NZ + 'DOC_WebsiteMountainBikingLns_DTO/FeatureServer/0', 'DIFFICULTY,EPISERVERGUID', True, 180),
-    'nz-names': (NZ + 'DOC_Walking_Experiences/FeatureServer/1', 'name,completionTime,walkingAndTrampingWebPage', False, 1200),
-    'nz-bike-names': (NZ + 'DOC_Mountain_Bike_Tracks/FeatureServer/1', 'name,bikingTime,mountainBikingTrackWebPage', False, 175),
+    'nz-names': (NZ + 'DOC_Walking_Experiences/FeatureServer/1', 'name,completionTime,walkingAndTrampingWebPage,Shape__Length', False, 1200),
+    'nz-bike-names': (NZ + 'DOC_Mountain_Bike_Tracks/FeatureServer/1', 'name,bikingTime,mountainBikingTrackWebPage,Shape__Length', False, 175),
     'ie': ('https://services-eu1.arcgis.com/z1y55jruXrgzzpdi/arcgis/rest/services/NTR_ITM_AIP_View/FeatureServer/0',
-           'Trail_ID,Trail_Name,Trail_Type,Grade,Format,Dogs,Ascent,URL,Short_Description', True, 1080),
+           'Trail_ID,Trail_Name,Trail_Type,Grade,Format,Dogs,Ascent,URL,Short_Description,Description_of_Route', True, 1080),
     'ie-times': ('https://services-eu1.arcgis.com/CltcWyRoZmdwaB7T/arcgis/rest/services/GetIrelandActiveTrailRoutes/FeatureServer/0',
                  'TrailID,TrailActivity,TimeToComplete,Website', False, 1070),
     'ni': ('https://services7.arcgis.com/rVwbcvflURVxkV6s/arcgis/rest/services/Trails_020322_view/FeatureServer/0',
@@ -47,7 +47,7 @@ NAMELESS = 200  # New Zealand's routes without a name (117 on 2027-01-02): the n
 # LIPAS's numbers for a route's kind, as Polku has them
 WALK, HIKE, MTB, BIKE, PADDLE = 4403, 4404, 4411, 4412, 4451
 # DOC's own word for a route's difficulty: its kind, and the word its website has for it
-DOC_WALK = {'Easiest': (WALK, 'Easiest'), 'Easy Access': (WALK, 'Easy Access'), 'Moderate': (WALK, 'Easy'), 'Intermediate': (HIKE, 'Intermediate'),
+DOC_WALK = {'Easiest': (WALK, 'Easy'), 'Easy Access': (WALK, 'Easy Access'), 'Moderate': (WALK, 'Moderate'), 'Intermediate': (HIKE, 'Intermediate'),
             'Advanced': (HIKE, 'Advanced'), 'Expert': (HIKE, 'Expert'), '': (HIKE, None), 'Kayaking': (PADDLE, None)}
 DOC_BIKE = {'Easiest': (BIKE, 'Easiest'), 'Easy': (BIKE, 'Easy'), 'Intermediate': (MTB, 'Intermediate'), 'Advanced': (MTB, 'Advanced'),
             'Expert': (MTB, 'Expert'), '': (MTB, None)}
@@ -58,16 +58,17 @@ IRISH = {'Walking Trail': WALK, 'Long Distance Waymarked Way': HIKE, 'Pilgrim Pa
 GREENWAY = {1943: 'Cycling', 1944: 'Walking'}
 NORTHERN = {'WALK': WALK, 'CYCLE': BIKE, 'MBIKE': MTB, 'CANOE': PADDLE, 'HRIDING': None, '': None}
 PARKS = {'Pump Track', 'Skills Course', 'Jumps Track'}  # not routes
+DONEGAL = {808, 873, 874}  # its trails that the Irish register lacks; no other trail has their numbers
 
 TIME = re.compile(r'(\d+(?:\.\d+)?)\s*\+?\s*h(?:(?:ou)?rs?)?\b(?:\s*(\d+)\b)?|(?<!\d)(\d{1,2})\s*m(?:in\w*)?\b|(\d+(?:\.\d+)?)\+?\s*days?', re.I)
 CUT_TIME, CUT_GROUND = 50, 32  # characters the registers cut those texts at, often in the middle of a word
-FASTEST = 7  # km/h on foot: a time that needs more is a mistake
+FASTEST = 7  # km/h on foot, 30 otherwise: a time that needs more is a mistake
 ACCESS = re.compile(r'\bclosed\b|(?<!risk of )\bclosure|detour|diver(?:sion|ted)|re-?rout|no access|harvesting|storm damage|recent storms|collapse|'
                     r'falling rocks|impassable|being upgraded|poor underfoot|currently open', re.I)
 REOPENED = re.compile(r'\b(?:has|have)\s+(?:now\s+|fully\s+)*reop', re.I)
 MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split()
 DAYS = 'mon tue wed thu fri sat sun'.split()
-ONE_DAY = re.compile(r'\b(mon|tues|wednes|thurs|fri|satur|sun)day,? (\d{1,2})(?:st|nd|rd|th)? ([a-z]{3})[a-z]*\b(?!,? 20\d\d)', re.I)
+ONE_DAY = re.compile(r'(?<!from )(?<!since )\b(mon|tues|wednes|thurs|fri|satur|sun)day,? (\d{1,2})(?:st|nd|rd|th)? ([a-z]{3})[a-z]*\b(?!,? 20\d\d)', re.I)
 
 
 def ask(layer, **query):
@@ -125,16 +126,16 @@ def km(parts):
 def duration(raw, parts, kind):
     """A time in the register's words, or None: where it says no time, was cut, or can't be walked in."""
     hours = [float(d) * 24 if d else float(m) / 60 if m else float(h) + int(more or 0) / 60 for h, more, m, d in TIME.findall(raw or '')]
-    if not hours or len(raw) == CUT_TIME or kind in (WALK, HIKE) and km(parts) > FASTEST * max(hours):
+    if not hours or len(raw) == CUT_TIME or km(parts) > (FASTEST if kind in (WALK, HIKE) else 30) * max(hours):
         return None
     return text(raw)
 
 
 def notice(raw, today):
-    """The register's text where it is about access and still holds. An event on a weekday and a date without a year is of the
-    nearest year where they fit, and its text goes the day after."""
-    found = text(raw)
-    if not found or not ACCESS.search(found) or REOPENED.search(found):
+    """The register's text where it is about access and still holds, without the sentences that say something has reopened. An
+    event on a weekday and a date without a year is of the nearest year where they fit, and its text goes the day after."""
+    found = ' '.join(s for s in re.split(r'(?<=[.!?])\s+', text(raw) or '') if not REOPENED.search(s))
+    if not ACCESS.search(found):
         return None
     for weekday, day, month in ONE_DAY.findall(found):
         fits = []
@@ -157,16 +158,20 @@ def doc(sources, today, left):
         for row in (f['properties'] for f in sources[name]):
             guid = re.search(r'/link/([0-9a-f]{32})\.aspx', row[page] or '', re.I)
             if guid:
-                facts[name, guid[1].lower()] = text(row['name']), row[its_time]
+                facts[name, guid[1].lower()] = text(row['name']), row[its_time], row['Shape__Length']
     for source, kinds, names in (('nz-walk', DOC_WALK, ('nz-names', 'nz-bike-names')), ('nz-bike', DOC_BIKE, ('nz-bike-names', 'nz-names'))):
         for feature in sources[source]:
             row, parts = feature['properties'], parts_of(feature)
             guid = row['EPISERVERGUID'].replace('-', '').lower()
             require(re.fullmatch('[0-9a-f]{32}', guid), f'{source}: {guid!r} is no GUID')
             kind, grade = kinds[row['DIFFICULTY'] or '']
-            mine, other = (facts.get((name, guid), (None, None)) for name in names)
-            yield {'type': kind, 'id': 10_000_000_000 + int(guid[:8], 16) + (5_000_000_000 if source == 'nz-bike' else 0), 'parts': parts, 'facts': [
-                mine[0] or other[0], grade, duration(mine[1], parts, kind), None, None, None, None, f'https://www.doc.govt.nz/link/{guid}.aspx', None]}
+            mine, other = (facts.get((name, guid), (None, None, None)) for name in names)
+            number, name = 10_000_000_000 + int(guid[:8], 16) + (5_000_000_000 if source == 'nz-bike' else 0), mine[0] or other[0]
+            if (mine[2] or other[2] or 0) > 2000 * km(parts):
+                left['under half of it drawn'].append(f'{number} {name}')
+                continue
+            yield {'type': kind, 'id': number, 'parts': parts, 'facts': [
+                name, grade, duration(mine[1], parts, kind), None, None, None, None, f'https://www.doc.govt.nz/link/{guid}.aspx', None]}
 
 
 def sport_ireland(sources, today, left):
@@ -189,7 +194,9 @@ def sport_ireland(sources, today, left):
             continue
         if kind == WALK and grade in ('Strenuous', 'Very Difficult'):
             kind = HIKE
-        said, page = notice(row['Short_Description'], today), next((v for v in (row['URL'], its.get('Website')) if v and v.startswith('http')), None)
+        note = re.search(r'\*\*NOTE\*\*([^.]*\.)', row['Description_of_Route'] or '')  # one trail's closure is only there
+        said = notice(row['Short_Description'], today) or notice(note and note[1], today)
+        page = next((v for v in (row['URL'], its.get('Website')) if v and v.startswith('http')), None)
         if not said and ACCESS.search(row['Short_Description'] or ''):
             left['a notice that no longer holds'].append(f'{number} {name}')
         ascent = text(row['Ascent'])
@@ -199,12 +206,14 @@ def sport_ireland(sources, today, left):
 
 
 def northern_ireland(sources, today, left):
-    """Outdoor Recreation NI's. Some of its trails are in Donegal, under numbers that others have: the Irish register has those."""
+    """Outdoor Recreation NI's. Some of its trails are in Donegal, most of them under numbers that others have or in the
+    Irish register too: only the three that are neither are taken."""
     trails = defaultdict(list)
     for feature in sources['ni']:
         row = feature['properties']
         number, kind = int(row['TrailID']), NORTHERN[row['Type'] or '']
-        why = 'in Donegal' if row['County_Name'] == 'Donegal' else row['Type'] or 'no kind' if not kind else row['Difficulty'] if row['Difficulty'] in PARKS else None
+        elsewhere = row['County_Name'] == 'Donegal' and number not in DONEGAL
+        why = 'in Donegal' if elsewhere else row['Type'] or 'no kind' if not kind else row['Difficulty'] if row['Difficulty'] in PARKS else None
         if why:
             left[f'Northern Ireland: {why}'].append(f"{number} {text(row['Name'])}")
         else:
@@ -221,7 +230,7 @@ def northern_ireland(sources, today, left):
         ground = row['Terrain'] if len(row['Terrain'] or '') != CUT_GROUND else None
         yield {'type': kind, 'id': 30_000_000_000 + number, 'parts': parts, 'facts': [
             name, text(row['Difficulty']) if kind == MTB else None, None, text(row['DogInformation']), text(row['Shape_Name']), None, text(ground),
-            row['SmartLink'] and 'https://outmoreni.com/trail/' + quote(row['SmartLink']), None]}
+            text(row['SmartLink']) and 'https://outmoreni.com/trail/' + quote(row['SmartLink']), None]}
 
 
 def routes(region, sources, today):
@@ -310,11 +319,11 @@ def go_live(ftp, release):
     sizes = {entry['path']: entry['bytes'] for entry in manifest['files']}
     for name, size in sizes.items():
         require(ftp.size(f'releases/{release}/{name}') == size, f'{name} has another size')
-    publish.replace_pointer(ftp, raw)
     url = publish.product_url(publish.public_url(os.environ.get('R2_PUBLIC_URL', '')), FOLDER)
-    publish.settle(f'{url}/current.json', raw, publish.SETTLE)
     for region, its in manifest['regions'].items():
         publish.get(f'{url}/releases/{release}/{region}.dat', (0, its['pages'][0][0], sizes[f'{region}.dat']), immutable=True)
+    publish.replace_pointer(ftp, raw)
+    publish.settle(f'{url}/current.json', raw, publish.SETTLE)
     print(f'{release} is live', flush=True)
 
 

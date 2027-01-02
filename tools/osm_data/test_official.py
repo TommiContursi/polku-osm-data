@@ -32,7 +32,13 @@ def walk(n, line, difficulty='Advanced'):
 
 def irish(n, line, **words):
     return feature(n, line, **{'Trail_ID': n, 'Trail_Name': f'Trail {n}', 'Trail_Type': 'Walking Trail', 'Grade': 'Easy', 'Format': 'Loop', 'Dogs': 'No', 'Ascent': '120',
-                               'URL': f'https://example.com/{n}', 'Short_Description': None} | words)
+                               'URL': f'https://example.com/{n}', 'Short_Description': None, 'Description_of_Route': None} | words)
+
+
+def named(n, line, name, time, share=1):
+    """What the names' layer has for a walk() on this line: its whole length, of which the line is a share."""
+    return {'properties': {'name': name, 'completionTime': time, 'walkingAndTrampingWebPage': f'https://www.doc.govt.nz/link/ebcd19{n:02x}00004000800000000000000{n}.aspx',
+                           'Shape__Length': official.km([line]) * 1000 / share}}
 
 
 def northern(n, line, **words):
@@ -44,18 +50,21 @@ def sources():
     """A few routes of each register, among them the kinds of thing that have gone wrong."""
     shared = winding(168.6, -45.0)
     return {
-        'nz-walk': [walk(1, shared, 'Moderate'), walk(2, shared[:40] + winding(168.62, -45.1, 30)), walk(3, winding(-176.5, -43.9), ''), walk(4, [winding(175, -39), winding(175.1, -39)], 'Kayaking')],
-        'nz-bike': [walk(1, shared[::-1], 'Easy')],
-        'nz-names': [{'properties': {'name': ' Moke  Lake Track', 'completionTime': '2–3 hr', 'walkingAndTrampingWebPage': 'https://www.doc.govt.nz/link/ebcd1901000040008000000000000001.aspx'}}],
+        'nz-walk': [walk(1, shared, 'Moderate'), walk(2, shared[:40] + winding(168.62, -45.1, 30)), walk(3, winding(-176.5, -43.9), ''), walk(4, [winding(175, -39), winding(175.1, -39)], 'Kayaking'),
+                    walk(5, winding(168.7, -44.8), 'Easiest'), walk(6, winding(168.7, -44.9))],
+        'nz-bike': [walk(1, shared[::-1], 'Easy'), walk(6, winding(168.7, -44.9), 'Easy')],
+        'nz-names': [named(1, shared, ' Moke  Lake Track', '2–3 hr'), named(5, winding(168.7, -44.8), 'Short Walk', None, .6), named(6, winding(168.7, -44.9), 'Circuit', '12 hr', .4)],
         'nz-bike-names': [],
-        'ie': [irish(7, [winding(-9.9, 52.1), winding(-9.8, 52.2)], Short_Description='The trail is closed\r\nuntil further notice'), irish(8, winding(-9.9, 52.1, 20), Grade='Strenuous', Ascent='Minimal', URL='0'),
+        'ie': [irish(7, [winding(-9.9, 52.1), winding(-9.8, 52.2)], Short_Description='The trail is closed\r\nuntil further notice'),
+               irish(8, winding(-9.9, 52.1, 20), Grade='Strenuous', Ascent='Minimal', URL='0', Short_Description='A new bridge.', Description_of_Route='**NOTE** Part of the trail is closed until further notice. From the car park'),
                irish(9, winding(-6.2, 53.1), Trail_Type='Greenway', Ascent='0'), irish(10, winding(-6.2, 53.1), Trail_Type='Greenway'), irish(11, winding(-6.3, 53.1), Trail_Type='Snorkelling Trail'),
                irish(12, winding(-6.3, 53.2), Trail_Type='Greenway')],
         'ie-times': [{'properties': {'TrailID': 8, 'TrailActivity': 'Walking', 'TimeToComplete': '1 minute', 'Website': 'https://example.com/eight'}},
                      {'properties': {'TrailID': 9, 'TrailActivity': 'Walking', 'TimeToComplete': '1 hour', 'Website': None}},
-                     {'properties': {'TrailID': 10, 'TrailActivity': 'Cycling Off Road', 'TimeToComplete': '1 minute', 'Website': None}}],
+                     {'properties': {'TrailID': 10, 'TrailActivity': 'Cycling Off Road', 'TimeToComplete': '1 hour', 'Website': None}}],
         'ni': [northern(519, winding(-6.1, 54.1), Type='CYCLE'), northern(519, winding(-6.0, 54.1), Type='CYCLE'), northern(817, winding(-6.2, 54.2), TrailID='817 ', SmartLink='bog-&-tom’s'),
-               northern(817, winding(-8.2, 54.7), County_Name='Donegal'), northern(20, winding(-6.3, 54.2), Type='CYCLE', NumericDistance=300), northern(21, winding(-6.3, 54.3), Category_Name='Long Walks (over 20 miles)'),
+               northern(817, winding(-8.2, 54.7), County_Name='Donegal'), northern(873, winding(-8.7, 54.6), County_Name='Donegal', SmartLink='-'),
+               northern(20, winding(-6.3, 54.2), Type='CYCLE', NumericDistance=300), northern(21, winding(-6.3, 54.3), Category_Name='Long Walks (over 20 miles)'),
                northern(22, winding(-6.3, 54.3), Type='MBIKE', Difficulty='Pump Track'), northern(23, winding(-6.3, 54.3), Type='HRIDING')],
     }
 
@@ -119,26 +128,29 @@ class Facts(unittest.TestCase):
         return {route['id']: (route['type'], *route['facts']) for route in routes}, left
 
     def test_new_zealands(self):
-        found, _ = self.found('nz')
+        found, left = self.found('nz')
         page = 'https://www.doc.govt.nz/link/ebcd19{0:02}00004000800000000000000{0}.aspx'.format
         first = 10_000_000_000 + 0xebcd1901
         self.assertEqual(found, {
-            first: (4403, 'Moke Lake Track', 'Easy', '2–3 hr', None, None, None, None, page(1), None),  # (DOC's data says "Moderate" where its website says "Easy")
+            first: (4403, 'Moke Lake Track', 'Moderate', '2–3 hr', None, None, None, None, page(1), None),
             first + 1: (4404, None, 'Advanced', None, None, None, None, None, page(2), None),
             first + 2: (4404, None, None, None, None, None, None, None, page(3), None),
             first + 3: (4451, None, None, None, None, None, None, None, page(4), None),
+            first + 4: (4403, 'Short Walk', 'Easy', None, None, None, None, None, page(5), None),  # (DOC's data says "Easiest" where its website says "Easy")
             first + 5_000_000_000: (4412, 'Moke Lake Track', 'Easy', None, None, None, None, None, page(1), None)})
+        self.assertEqual(left, {'under half of it drawn': [f'{first + 5} Circuit', f'{first + 5_000_000_005} Circuit']})
 
     def test_irelands_and_northern_irelands(self):
         found, left = self.found('ie')
         ie, ni = 20_000_000_000, 30_000_000_000
         self.assertEqual(found, {
             ie + 7: (4403, 'Trail 7', 'Easy', None, 'No', 'Loop', 120, None, 'https://example.com/7', 'The trail is closed until further notice'),
-            ie + 8: (4404, 'Trail 8', 'Strenuous', None, 'No', 'Loop', None, None, 'https://example.com/eight', None),
+            ie + 8: (4404, 'Trail 8', 'Strenuous', None, 'No', 'Loop', None, None, 'https://example.com/eight', 'Part of the trail is closed until further notice.'),
             ie + 9: (4403, 'Trail 9', 'Easy', '1 hour', 'No', 'Loop', None, None, 'https://example.com/9', None),
-            ie + 10: (4412, 'Trail 10', 'Easy', '1 minute', 'No', 'Loop', 120, None, 'https://example.com/10', None),
+            ie + 10: (4412, 'Trail 10', 'Easy', '1 hour', 'No', 'Loop', 120, None, 'https://example.com/10', None),
             ni + 519: (4412, 'Trail 519', None, None, None, 'Linear', None, None, 'https://outmoreni.com/trail/trail-519', None),
             ni + 817: (4403, 'Trail 817', None, None, None, 'Linear', None, None, 'https://outmoreni.com/trail/bog-%26-tom%E2%80%99s', None),
+            ni + 873: (4403, 'Trail 873', None, None, None, 'Linear', None, None, None, None),
             ni + 21: (4404, 'Trail 21', None, None, None, 'Linear', None, None, 'https://outmoreni.com/trail/trail-21', None)})
         self.assertEqual(left, {
             'Snorkelling Trail': ['11 Trail 11'], 'a greenway, to walk or to cycle unknown': ['12 Trail 12'], 'Northern Ireland: in Donegal': ['817 Trail 817'],
@@ -155,7 +167,8 @@ class Facts(unittest.TestCase):
 
     def test_times(self):
         line = (((0, 0), (0, .09)),)  # 10 km
-        for raw, kind, shown in (('1 hr 30 min one way', 4403, True), ('1 hr', 4403, False), ('1 hr', 4412, True), ('1 hour to 2 hours', 4404, True), ('2 days', 4404, True), ('900 m', 4412, False),
+        for raw, kind, shown in (('1 hr 30 min one way', 4403, True), ('1 hr', 4403, False), ('1 hr', 4412, True), ('15 min', 4412, False),
+                                 ('1 hour to 2 hours', 4404, True), ('2 days', 4404, True), ('900 m', 4412, False),
                                  ('At your leisure', 4403, False), (None, 4403, False), ('2 hr or 5 hr via Gailbraith\'s Track or 4.5 hr via ', 4404, False)):
             with self.subTest(raw):
                 self.assertEqual(official.duration(raw, line, kind), raw if shown else None)
@@ -172,9 +185,16 @@ class Facts(unittest.TestCase):
             self.assertEqual(official.notice(raw, DAY), raw)
         for raw in hidden:
             self.assertIsNone(official.notice(raw, DAY))
+        self.assertEqual(official.notice('The bridge at A has reopened. The section between B and C remains closed until further notice.', DAY),
+                         'The section between B and C remains closed until further notice.')
         self.assertEqual(official.notice('\r\nClosed\xa0 today ', DAY), 'Closed today')
         for day, there in ((date(2026, 9, 1), True), (date(2026, 10, 4), True), (date(2026, 10, 5), False), (date(2028, 1, 1), False)):  # 2026-10-04 is a Sunday
             self.assertEqual(bool(official.notice(rally, day)), there, day)
+        for raw, last in (('From Monday 11th January the trail will be closed for tree felling until further notice.', None),
+                          ('Closed from Monday 11 January until Friday 12 February', date(2027, 2, 12)),
+                          ('Closed on Sunday 31st January', date(2027, 1, 31))):
+            for day in (date(2027, 1, 9), date(2027, 1, 16), date(2027, 1, 31), date(2027, 2, 1), date(2027, 2, 12), date(2027, 2, 13)):
+                self.assertEqual(bool(official.notice(raw, day)), not last or day <= last, (raw, day))
 
 
 class Packing(Case):
@@ -319,6 +339,17 @@ class Hosting(Case):
                 self.bucket.objects[key] = b'y' + self.bucket.objects[key][0][1:], self.bucket.objects[key][1]
             return answer
         with patch.object(self.bucket, 'put', damaged), self.assertRaises(SystemExit):
+            self.command('publish', folder)
+        self.assertEqual(self.live(), '01')
+
+    def test_a_file_that_cant_be_read_publicly_doesnt_go_live(self):
+        self.command('publish', self.release(1))
+        folder, get = self.release(2), publish.get
+
+        def refused(url, *rest, **words):
+            publish.require(not url.endswith('/nz.dat'), 'Public response needs wildcard CORS')
+            return get(url, *rest, **words)
+        with patch.object(publish, 'get', refused), self.assertRaises(SystemExit):
             self.command('publish', folder)
         self.assertEqual(self.live(), '01')
 

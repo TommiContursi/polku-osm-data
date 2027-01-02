@@ -216,7 +216,7 @@ def check(work):
         for number, (size, w, s, e, n, *types) in enumerate(manifest['regions'][region]['pages']):
             try:
                 made, its = read_page(data[at:at + size])
-            except (Damaged, ValueError, IndexError, zlib.error) as error:
+            except (Damaged, ValueError, IndexError, ArithmeticError, zlib.error) as error:
                 wrong.append(f'{region} page {number} cannot be read: {error}')
                 continue
             finally:
