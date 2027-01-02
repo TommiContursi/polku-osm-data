@@ -372,6 +372,13 @@ class Failing(Case):
         self.build(first / 'release', TODAY + timedelta(1), self.next)
         self.assertEqual(self.differences(first / 'release', self.next), [])
 
+    def test_a_kept_timetable_stays_at_its_stops(self):
+        # an earlier package has the line on weekdays now, and its own place for a stop: the weekends' kept trips don't move there
+        stops = STOPS | {'D': ('Ranta', '9', '', LAT + .0121, LON)}
+        package(self.next / 'packages/Town.zip', self.TOWN + [('90', 0, '1111100', 'Asema', calls) for *_, calls in self.COUNTRY], stops=stops)
+        self.tomorrow()
+        self.assertEqual(self.differences(self.last, self.next), [])
+
     def test_a_package_that_takes_its_process_down(self):
         self.packages(self.TOWN, self.COUNTRY, work=self.next)
         real = transit.read
