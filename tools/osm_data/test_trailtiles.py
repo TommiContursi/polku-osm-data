@@ -21,7 +21,7 @@ def way(i, tags, coords):
 
 # a track, a narrow faint path with fallen trees on a bridge, a cycleway, a footway with no MTB grade, and a fence
 WAYS = [way(1, {'highway': 'track', 'mtb:scale': '1', 'bicycle': 'no'}, [[0.1, 0.1], [0.12, 0.11]]),
-        way(2, {'highway': 'path', 'width': '50 cm', 'trail_visibility': 'bad', 'obstacle': 'fallen_tree;vegetation',
+        way(2, {'highway': 'path', 'width': '50 cm', 'trail_visibility': 'bad', 'sac_scale': 'mountain_hiking', 'obstacle': 'fallen_tree;vegetation',
                 'bridge': 'boardwalk', 'surface': 'mud'}, [[0.1, 0.1], [0.1004, 0.1003]]),
         way(3, {'highway': 'cycleway', 'surface': 'asphalt'}, [[0.11, 0.1], [0.11, 0.11]]),
         way(4, {'highway': 'footway', 'ford': 'yes'}, [[0.1, 0.12], [0.101, 0.12]]),
@@ -44,7 +44,7 @@ class TrailTileTests(unittest.TestCase):
         self.assertEqual(f[1]['properties'], {'class': 'track', 'subclass': 'track', 'mtb_scale': '1', 'bicycle': 'no', 'osm': 1,
                                               'mtb': 1, 'w': 1, 'vis': 0, 'wf': 1, 'cf': 1})
         self.assertEqual(f[1]['tippecanoe'], {'minzoom': 10})
-        self.assertEqual(f[2]['properties'], {'class': 'path', 'subclass': 'path', 'surface': 'mud', 'brunnel': 'bridge', 'osm': 2,
+        self.assertEqual(f[2]['properties'], {'class': 'path', 'subclass': 'path', 'sac': 'mountain_hiking', 'surface': 'mud', 'brunnel': 'bridge', 'osm': 2,
                                               'trail': True, 'mtb': -1, 'w': 0, 'vis': 2, 'wf': 0.62, 'cf': 0.8, 'veg': True,
                                               'mud': True, 'tree': True, 'boardwalk': True, 'width': '50 cm'})
         self.assertEqual(f[2]['tippecanoe'], {'minzoom': 12})

@@ -266,7 +266,7 @@ def products(kind, tags):
         trail = (h in TRAIL_HIGHWAYS or
                  h == 'footway' and
                  ('mtb:scale' in tags or
-                  any(tags.get(k) for k in ['obstacle', 'ford', 'mtb:scale:uphill']) or
+                  any(tags.get(k) for k in ['sac_scale', 'obstacle', 'ford', 'mtb:scale:uphill']) or
                   tags.get('surface') == 'mud') or
                  tags.get('barrier') in {'fence', 'wall', 'hedge', 'city_wall', 'retaining_wall'} or
                  tags.get('natural') == 'tree_row')
