@@ -258,7 +258,7 @@ def taken(before, fresh):
 
 
 def settle(source, fresh, last, today):
-    """What a source goes in with, as [(stops, trips, arrivals, {agency: its day})], and its report's entries. Its
+    """What a source goes in with, as [(stops, trips, arrivals, {agency: its day}, kept?)], and its report's entries. Its
     agencies that shrank keep their last timetable for a while, and all of them do if nothing came."""
     base = monday(today)
     old = {agency: entry for name, agency, entry in ((p['source'], p['agency'], p) for p in last['report']['publishers']) if name == source} if last else {}
@@ -277,10 +277,10 @@ def settle(source, fresh, last, today):
                 and shrunk(entry, entries.get(agency), today, its[agency] / every[agency] if every[agency] else 1)}
         trips = [t for t in trips if t[5] not in keep]
         entries = {agency: entry for agency, entry in entries.items() if agency not in keep}
-        parts = [(stops, trips, arrivals, {agency: number(today) for agency in entries})]
+        parts = [(stops, trips, arrivals, {agency: number(today) for agency in entries}, False)]
     if keep:
         kept = [t for t in before[1] if t[5] in keep and (t[5], plain(t[3])) not in others]
-        parts.append((before[0], kept, set(), {agency: old[agency]['day'] for agency in keep}))
+        parts.append((before[0], kept, set(), {agency: old[agency]['day'] for agency in keep}, True))
     report = [{'source': source, 'agency': agency, 'day': number(today), **entry} for agency, entry in entries.items()]
     report += [{k: old[agency][k] for k in ('source', 'agency', 'day', 'base', 'departures')} for agency in keep]
     return parts, report
@@ -335,13 +335,14 @@ class Joined:
         return apart(self.places[ss[a]], self.places[ss[b]])
 
     def add(self, source, parts):
-        whole, rest, near, new, votes = [], [], {}, [], defaultdict(Counter)
-        for stops, trips, only_arrivals, days in parts:
+        whole, rest, near, new, votes, settled = [], [], {}, [], defaultdict(Counter), set()
+        for stops, trips, only_arrivals, days, kept in parts:
             numbers = {s: self.stop(*stops[s]) for s in {s for t in trips for s in t[0]} | only_arrivals}
             publisher = {}
             for agency, day in days.items():
                 publisher[agency] = len(self.publishers)
                 self.publishers.append((source, agency, day))
+            settled.update(publisher.values() if kept else ())
             near |= {g: self.around(g) for g in numbers.values()} if self.lines else {}
             self.arrivals += [numbers[s] for s in only_arrivals]
             for ss, ps, hs, line, kind, agency, ms, runs in trips:
@@ -359,7 +360,8 @@ class Joined:
             (best, most), = counts.most_common(1)
             if best != s and most >= 0.8 * counts.total():
                 self.same[s] = self.same.get(best, best)
-        self.trips += [(tuple(self.same.get(s, s) for s in t[0]), *t[1:]) for t in new]
+        # (a kept timetable's stops were joined when it was made, and it stays as it was)
+        self.trips += [t if t[5] in settled else (tuple(self.same.get(s, s) for s in t[0]), *t[1:]) for t in new]
         if source == list(SOURCES)[-1]:
             return
         lines = defaultdict(list)  # only now, so that a source's trips are never compared with each other
