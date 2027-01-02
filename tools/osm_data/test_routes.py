@@ -169,6 +169,12 @@ class RouteTests(unittest.TestCase):
         up, down = routes.climbs([[[245000000, 603000000], [245200000, 603000000]]], Hill())[0]
         self.assertTrue(90 <= up <= 101 and 90 <= down <= 101, (up, down))
 
+    def test_a_hill_counts_whole_and_the_way_back_the_same(self):
+        ele = [10, 9, 11.5, 14, 12.5, 15, 12, 13.5, 10, 11]  # (two dips of under 2 m don't count)
+        self.assertEqual(routes.up_and_down(ele), (6, 5))
+        self.assertEqual(routes.up_and_down(ele[::-1]), (5, 6))
+        self.assertEqual(routes.up_and_down([10, 11, 10, 12, 10]), (0, 0))
+
     def test_a_tile_on_the_border_is_covered_whole(self):
         square = {'type': 'Polygon', 'coordinates': [[[24, 60], [25, 60], [25, 61], [24, 61], [24, 60]]]}
         here, around = routes.border(square)
